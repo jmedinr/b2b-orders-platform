@@ -91,10 +91,14 @@ cmd_staging() {
   # Build from `git archive HEAD`, not from the working directory: ignored files (node_modules, target, .env...)
   # can never end up in an image labelled with this version.
   src="$(mktemp -d)"
-  trap 'rm -rf "$src"' EXIT
+  # The path is expanded now: `src` is local and no longer exists when an EXIT trap runs (set -u would fail).
+  # shellcheck disable=SC2064
+  trap "rm -rf '${src}'" EXIT
   git -c core.autocrlf=false archive --format=tar HEAD | tar -x -C "$src"
   for svc in $SERVICES; do export "$(image_var "$svc")=b2b-orders/${svc}:${version}"; done
   docker compose -f "$(host_dir "$src")/docker-compose.yml" build
+  rm -rf "$src"
+  trap - EXIT
 
   DEPLOY_SOURCE="tree ${version}, commit $(git rev-parse --short HEAD)" bash scripts/deploy.sh staging
   # Only reached when staging passed health checks and the smoke test (deploy.sh exits non-zero otherwise).

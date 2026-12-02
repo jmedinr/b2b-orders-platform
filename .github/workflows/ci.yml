@@ -195,7 +195,10 @@ jobs:
           echo unverified > unverified.txt
           git add unverified.txt
           git -c user.name=ci -c user.email=ci@localhost commit -q -m "unverified change"
-          if ./run.sh production; then echo "production accepted unverified code" >&2; exit 1; fi
+          if ./run.sh production > refusal.log 2>&1; then echo "production accepted unverified code" >&2; exit 1; fi
+          cat refusal.log
+          # It must refuse for the right reason, not because of any other error.
+          grep -q "has not passed staging" refusal.log
       - name: Logs on failure
         if: failure()
         run: |
