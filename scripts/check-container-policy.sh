@@ -3,7 +3,8 @@
 # Every exception is listed here on purpose, with its reason in docker-compose.yml: anything else fails.
 set -eu
 
-model="$(docker compose -f docker-compose.yml config --format json)"
+# --profile qa: the QA suite can also run on the host, so it must meet the same policy.
+model="$(docker compose -f docker-compose.yml --profile qa config --format json)"
 
 check() {   # check <description> <jq filter that returns the offending services, one per line>
   offenders="$(printf '%s' "$model" | jq -r "$2")"

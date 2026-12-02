@@ -4,7 +4,8 @@
 # Owner: Tech Lead. No renewal beyond 3 months without an ADR note. Exceptions are by advisory id, not by package
 # (PackageOverrides would also hide any NEW advisory, even High, affecting those package versions).
 
-# glob and minimatch: development-only dependencies of clients-api (Jest coverage via test-exclude, @nestjs/cli).
+# glob and minimatch: development-only dependencies of clients-api and of the e2e suite (Jest coverage via
+# test-exclude, @nestjs/cli).
 # They are not part of the runtime image (`npm audit --omit=dev` is clean) and the fixes require major versions that
 # the upstream packages do not accept yet. Dependabot will bring the upstream updates.
 

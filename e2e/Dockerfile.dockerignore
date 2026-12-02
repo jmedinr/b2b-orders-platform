@@ -1,0 +1,8 @@
+# Allowlist: only what the QA image needs. Everything else (.env, keys, other services, .git) never enters the
+# build context.
+*
+!e2e/package.json
+!e2e/package-lock.json
+!e2e/tsconfig.json
+!e2e/src/**
+!contracts/openapi/**

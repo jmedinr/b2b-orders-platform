@@ -235,6 +235,39 @@ services:
           memory: 512m
           pids: 256            # fork-bomb guard
 
+  # QA end-to-end suite (./run.sh e2e). Only under the "qa" profile: `docker compose up` and deployments never
+  # start it, and deploy.sh does not know it exists. It is a one-shot test run against the running APIs.
+  qa-e2e:
+    profiles: ["qa"]
+    build:
+      context: .                      # repository root: the image embeds contracts/openapi
+      dockerfile: e2e/Dockerfile
+    image: b2b-orders/qa-e2e:${APP_VERSION:-dev}
+    networks: [apps]
+    environment:
+      PRODUCTS_API_URL: http://products-api:8081
+      CLIENTS_API_URL: http://clients-api:8082
+      FAULT_INJECTION_EXPECTED: ${FAULT_INJECTION_EXPECTED:-false}
+    restart: "no"
+    read_only: true
+    tmpfs:
+      # ts-jest transform cache. Size-capped and non-executable: the rest of the filesystem stays read-only.
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 256            # fork-bomb guard
+
 volumes:
   kafka-data:
   mongo-data:

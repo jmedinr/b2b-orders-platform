@@ -9,7 +9,8 @@
 #                               mark that code version as verified for production
 #   ./run.sh production [ref]   deploy to production (808x) the SAME images that passed staging (default: HEAD)
 #   ./run.sh smoke [env]        smoke test an environment: dev (default), staging or production
-#   ./run.sh status             running environments
+#   ./run.sh e2e [env]          QA end-to-end suite against a RUNNING dev (default) or staging; never production
+#   ./run.sh status            running environments
 #   ./run.sh down [env] [-v]    stop an environment (dev by default); -v also deletes its data volumes
 #
 # Images are identified by the git TREE of the code (not the commit): merging release into main creates a new
@@ -26,7 +27,7 @@ JDK_IMAGE="eclipse-temurin:21.0.13_9-jdk-alpine"   # same as order-processor/Doc
 VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -164,6 +165,25 @@ cmd_smoke() {
   sh scripts/smoke-test.sh "$project"
 }
 
+# QA end-to-end suite (e2e/): black-box tests of the running APIs, separate from deployment. It is built and run as
+# the "qa" Compose profile inside the environment's own network; deploy.sh never calls it, and it refuses production
+# (QA data and fault probes do not belong there).
+cmd_e2e() {
+  local env="${1:-dev}" project container faults
+  [ "$env" != "production" ] || die "the QA end-to-end suite does not run against production (dev or staging)"
+  project="$(project_of "$env")"
+  container="$(docker compose -p "$project" -f docker-compose.yml ps -q products-api | head -n 1)"
+  [ -n "$container" ] || die "environment '$env' is not running; start it first (./run.sh up, or ./run.sh staging)"
+  # The expected fault-injection state is what the running products-api was actually given.
+  faults="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" \
+    | sed -n 's/^FAULT_INJECTION_ENABLED=//p')"
+  echo "== QA end-to-end against ${project} (fault injection: ${faults:-false})"
+  # --no-deps: the target stack is never touched, recreated or rebuilt by a test run.
+  docker compose -p "$project" -f docker-compose.yml --profile qa build qa-e2e
+  FAULT_INJECTION_EXPECTED="${faults:-false}" \
+    docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps qa-e2e
+}
+
 case "${1:-help}" in
   up) cmd_up ;;
   test) cmd_test ;;
@@ -171,6 +191,7 @@ case "${1:-help}" in
   staging) cmd_staging ;;
   production) shift; cmd_production "${1:-HEAD}" ;;
   smoke) shift; cmd_smoke "${1:-dev}" ;;
+  e2e) shift; cmd_e2e "${1:-dev}" ;;
   status) docker compose ls --filter name=b2b-orders ;;
   down) shift; cmd_down "$@" ;;
   help|-h|--help) usage ;;
