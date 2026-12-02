@@ -121,6 +121,32 @@ services:
           cpus: "0.5"
           memory: 128m
 
+  clients-api:
+    <<: *hardening
+    build:
+      context: ./clients-api
+    image: b2b-orders/clients-api:${APP_VERSION:-dev}
+    environment:
+      PORT: 8082
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:${CLIENTS_API_HOST_PORT:-8082}:8082"
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      # busybox wget ships with the alpine base image.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+
 volumes:
   kafka-data:
   mongo-data:

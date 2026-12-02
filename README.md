@@ -58,6 +58,7 @@ Orden de arranque garantizado por *healthchecks*: `kafka` y `mongodb` → `kafka
 | Servicio | URL desde el host | Imagen | Estado |
 |---|---|---|---|
 | `products-api` | `http://localhost:8081` (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
+| `clients-api` | `http://localhost:8082` (`GET /health`) | `b2b-orders/clients-api` (node:22-alpine, ~265 MB) | Esqueleto: solo *healthcheck* |
 
 Todos los servicios se despliegan con el mismo endurecimiento:
 - usuario no root, sistema de archivos de solo lectura, sin *capabilities* y `no-new-privileges`;
@@ -112,6 +113,7 @@ git). Ningún valor es sensible.
 | `TOPIC_PARTITIONS` | `3` | Particiones de cada tópico |
 | `APP_VERSION` | `dev` | Etiqueta de las imágenes de los servicios |
 | `PRODUCTS_API_HOST_PORT` | `8081` | Puerto de `products-api` en el host |
+| `CLIENTS_API_HOST_PORT` | `8082` | Puerto de `clients-api` en el host |
 
 Variables de cada servicio (se fijan en `docker-compose.yml`):
 
@@ -119,6 +121,8 @@ Variables de cada servicio (se fijan en `docker-compose.yml`):
 |---|---|---|---|
 | `products-api` | `PORT` | `8081` | Puerto HTTP |
 | `products-api` | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo para drenar conexiones al apagar |
+| `clients-api` | `PORT` | `8082` | Puerto HTTP (entero entre 1 y 65535; un valor inválido impide arrancar) |
+| `clients-api` | `NODE_ENV` | `production` | Modo de ejecución de Node.js |
 
 ## Pruebas
 
@@ -127,6 +131,13 @@ Variables de cada servicio (se fijan en `docker-compose.yml`):
 cd products-api && go vet ./... && go test ./...
 # con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux):
 docker run --rm -v "$PWD:/src" -w /src golang:1.24 go test -race ./...
+
+# clients-api (NestJS)
+cd clients-api && npm ci
+npm run typecheck     # usa el TypeScript del proyecto (no `npx tsc`, que puede resolver otro paquete global)
+npm run lint
+npm test              # unitarias
+npm run test:e2e      # endpoint con Supertest
 ```
 
 ## Limitaciones conocidas

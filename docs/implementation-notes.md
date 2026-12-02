@@ -19,10 +19,15 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | La imagen *distroless* de `products-api` no tiene shell, `curl` ni `wget`. | El binario incluye el subcomando `healthcheck`, que Compose usa como sonda. |
 | 2026-12-02 | `go test -race` requiere cgo, que no está disponible en Windows sin compilador de C. | El detector de carreras se ejecuta dentro de un contenedor Linux (también en CI). |
 | 2026-12-02 | Atar `http.Server.BaseContext` a la señal de apagado cancelaría las peticiones en curso al empezar el drenaje. | El contexto de las peticiones es independiente; `Shutdown` drena con su propio timeout. |
+| 2026-12-02 | `nest new --strict` no activa `"strict": true` completo. | `tsconfig.json` activa `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noUnused*` y más. |
+| 2026-12-02 | `npx tsc` resolvió un paquete `tsc` global ajeno al proyecto y falló al leer tipos modernos. | Script `npm run typecheck` con el TypeScript del proyecto; documentado en el README. |
+| 2026-12-02 | El `ConsoleLogger` JSON de NestJS 11 ignora `prefix` y no emite el nombre del servicio. | `ServiceJsonLogger` extiende `getJsonLogObject` para añadir `service`. |
 
 ## 3. Deuda técnica consciente
 
-*(se completa a medida que se implementa)*
+| Deuda | Impacto | Cómo se pagaría |
+|---|---|---|
+| La imagen de `clients-api` pesa ~265 MB (base `node:22-alpine` + Express/NestJS). | Más tiempo de despliegue y más superficie de ataque que la imagen *distroless* de Go. | Runtime `gcr.io/distroless/nodejs22` (sin shell ni gestor de paquetes); exige un *healthcheck* que no dependa de `wget`. |
 
 ## 4. Funcionalidades no terminadas
 
