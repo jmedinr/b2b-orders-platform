@@ -56,9 +56,9 @@ Hay tres formas de tener la plataforma corriendo en tu Docker local:
 
 | Forma | Cómo | Proyecto de Compose | Puertos en el host |
 |---|---|---|---|
-| Desarrollo manual | `docker compose up -d --build --wait` | `b2b-orders` | 8080–8082 + Kafka 9094 + MongoDB 27017 |
+| Desarrollo manual | `docker compose up -d --build --wait` | `b2b-orders-dev` | 28080–28082 + Kafka 9094 + MongoDB 27017 |
 | **staging** (rama `release`) | Automático vía CI/CD (ver [CI/CD](#cicd)) | `b2b-orders-staging` | 18080–18082 |
-| **production** (rama `main`) | Automático vía CI/CD | `b2b-orders` | 8080–8082 |
+| **production** (rama `main`) | Automático vía CI/CD | `b2b-orders-production` | 8080–8082 |
 
 Desarrollo manual:
 
@@ -94,9 +94,9 @@ clients-api ──healthy──────────────────�
 
 | Servicio | URL desde el host | Imagen | Estado |
 |---|---|---|---|
-| `products-api` | `http://localhost:8081` (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
-| `clients-api` | `http://localhost:8082` (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | Esqueleto: solo *healthcheck* |
-| `order-processor` | `http://localhost:8080` (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
+| `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
+| `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | Esqueleto: solo *healthcheck* |
+| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
 
 `GET /health` significa *liveness* en los tres: "el proceso funciona", sin comprobar dependencias. La
 *readiness* (dependencias disponibles) se expondrá aparte cuando un servicio las use.
@@ -190,16 +190,16 @@ git y por los contextos de build de Docker). Ningún valor es sensible.
 | `MONGO_HOST_PORT` | `27017` | Puerto de MongoDB en el host |
 | `TOPIC_PARTITIONS` | `3` | Particiones de cada tópico |
 | `APP_VERSION` | `dev` | Etiqueta de las imágenes construidas |
-| `PRODUCTS_API_HOST_PORT` | `8081` | Puerto de `products-api` en el host |
-| `CLIENTS_API_HOST_PORT` | `8082` | Puerto de `clients-api` en el host |
-| `ORDER_PROCESSOR_HOST_PORT` | `8080` | Puerto de `order-processor` en el host |
+| `PRODUCTS_API_HOST_PORT` | `28081` | Puerto de `products-api` en el host (desarrollo; staging y production los fija `deploy.sh`) |
+| `CLIENTS_API_HOST_PORT` | `28082` | Puerto de `clients-api` en el host (desarrollo) |
+| `ORDER_PROCESSOR_HOST_PORT` | `28080` | Puerto de `order-processor` en el host (desarrollo) |
 | `PRODUCTS_API_IMAGE`, `CLIENTS_API_IMAGE`, `ORDER_PROCESSOR_IMAGE`, `KAFKA_INIT_IMAGE` | imagen local `b2b-orders/<servicio>:${APP_VERSION}` | Imagen a desplegar. `scripts/deploy.sh` exige que estén fijadas por *digest* (`…@sha256:…`) |
 
 Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido impide arrancar):
 
 | Servicio | Variable | Por defecto | Descripción |
 |---|---|---|---|
-| todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP (1–65535) |
+| todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
 
 ## Pruebas
@@ -252,8 +252,8 @@ feature/* ──PR──▶ release ──▶ CI completo ──▶ imágenes en
 | Rama | Entorno | Qué ocurre al integrar |
 |---|---|---|
 | PR hacia `release` | — | `ci.yml` en runners de GitHub: build, lint, pruebas, contratos, seguridad y despliegue de prueba |
-| `release` | **staging** (testing) | CI otra vez, build y publicación en GHCR, despliegue por *digest*, *smoke test*; *rollback* si algo falla |
-| `main` | **production** (entregable) | Sin pruebas ni build: despliega los *digests* que ya pasaron por `release` para el mismo árbol de código. Si el código no pasó por `release`, el despliegue falla |
+| `release` | **staging** (testing) | CI otra vez, build y publicación en GHCR, despliegue por *digest*, *smoke test*; *rollback* si algo falla. Si staging pasa, las imágenes quedan marcadas `verified-tree-<hash>` |
+| `main` | **production** (entregable) | Sin pruebas ni build: despliega los *digests* `verified-tree-<hash>` de su árbol de código. Si ese código no pasó staging, el despliegue falla |
 
 ### Puesta en marcha (una vez)
 
@@ -261,13 +261,21 @@ feature/* ──PR──▶ release ──▶ CI completo ──▶ imágenes en
 2. **Runner local**: en una terminal con `gh` autenticado y Docker Desktop abierto:
 
    ```sh
+   # Primera vez: main aún no tiene infra/ci-runner, así que la imagen del runner sale de release
+   RUNNER_SOURCE_REF=origin/release bash infra/ci-runner/run-runner.sh
+   # A partir de la primera promoción a main:
    bash infra/ci-runner/run-runner.sh
    ```
 
-   Mientras está corriendo, cada despliegue lo atiende un contenedor nuevo que hace un solo job y desaparece. La
-   configuración del runner es de un solo uso y se pide con tu sesión de `gh`: ningún token queda en disco. Si no
-   está corriendo, el job `deploy` espera en cola.
+   - Mientras está corriendo, cada despliegue lo atiende un contenedor nuevo que hace un solo job y desaparece.
+   - La configuración del runner es de un solo uso y se pide con tu sesión de `gh`: ningún token queda en disco.
+   - Si no está corriendo, el job `deploy` espera en cola.
+   - **El runner solo acepta el job `deploy` de `deploy.yml` desde `release` o `main`.** Lo impone un *hook* dentro
+     de su imagen, que se construye desde `origin/main` (no desde tu directorio de trabajo), así que una rama no
+     puede cambiarlo.
 3. **Memoria:** con staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
+4. **Recomendado:** hacer de `release` la rama por defecto del repositorio (*Settings → General*). Así los PR y las
+   actualizaciones de seguridad de Dependabot apuntan a `release` en lugar de a `main`.
 
 ### Desplegar a mano (sin CI)
 
