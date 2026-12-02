@@ -22,12 +22,16 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | `nest new --strict` no activa `"strict": true` completo. | `tsconfig.json` activa `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noUnused*` y más. |
 | 2026-12-02 | `npx tsc` resolvió un paquete `tsc` global ajeno al proyecto y falló al leer tipos modernos. | Script `npm run typecheck` con el TypeScript del proyecto; documentado en el README. |
 | 2026-12-02 | El `ConsoleLogger` JSON de NestJS 11 ignora `prefix` y no emite el nombre del servicio. | `ServiceJsonLogger` extiende `getJsonLogObject` para añadir `service`. |
+| 2026-12-02 | Spring Initializr ya no ofrece Spring Boot 3.x (solo 4.0–4.2). La última 3.x en Maven Central es 3.5.16. | `pom.xml` escrito a mano con el *parent* 3.5.16 y Maven Wrapper generado con un contenedor de Maven. Ver riesgo residual. |
+| 2026-12-02 | Con el sistema de archivos de solo lectura, Tomcat necesita escribir en `/tmp`. | `tmpfs` en `/tmp` para `order-processor`; el resto sigue de solo lectura. |
 
 ## 3. Deuda técnica consciente
 
 | Deuda | Impacto | Cómo se pagaría |
 |---|---|---|
 | La imagen de `clients-api` pesa ~265 MB (base `node:22-alpine` + Express/NestJS). | Más tiempo de despliegue y más superficie de ataque que la imagen *distroless* de Go. | Runtime `gcr.io/distroless/nodejs22` (sin shell ni gestor de paquetes); exige un *healthcheck* que no dependa de `wget`. |
+| La imagen de `order-processor` pesa ~340 MB (JRE completo). | Igual que la anterior. | JRE recortado con `jlink` o imagen *distroless* de Java. |
+| El Maven Wrapper no fija el *checksum* de la distribución de Maven. | Una descarga alterada no se detectaría. | Añadir `distributionSha256Sum` a `maven-wrapper.properties`. |
 
 ## 4. Funcionalidades no terminadas
 
@@ -35,7 +39,9 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 
 ## 5. Riesgos residuales
 
-*(se completa a medida que se implementa)*
+| Riesgo | Mitigación actual |
+|---|---|
+| Spring Boot 3.5 es la última línea 3.x y ya no aparece en Spring Initializr: su soporte *open source* está terminando o terminó (pendiente de confirmar). | El enunciado exige 3.x. Se usa el último parche publicado (3.5.16). En producción: soporte comercial o migración planificada a Spring Boot 4. |
 
 ## 6. Siguiente cambio con más tiempo
 

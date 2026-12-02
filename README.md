@@ -59,6 +59,16 @@ Orden de arranque garantizado por *healthchecks*: `kafka` y `mongodb` → `kafka
 |---|---|---|---|
 | `products-api` | `http://localhost:8081` (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
 | `clients-api` | `http://localhost:8082` (`GET /health`) | `b2b-orders/clients-api` (node:22-alpine, ~265 MB) | Esqueleto: solo *healthcheck* |
+| `order-processor` | `http://localhost:8080` (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
+
+Orden de despliegue: `kafka`, `mongodb` → `kafka-init`, `products-api`, `clients-api` → `order-processor`, que
+arranca solo cuando todas sus dependencias están listas.
+
+Verificación del despliegue completo:
+
+```sh
+sh scripts/smoke-test.sh   # health de los 3 servicios, tópicos y primario de MongoDB; exit 0 = despliegue sano
+```
 
 Todos los servicios se despliegan con el mismo endurecimiento:
 - usuario no root, sistema de archivos de solo lectura, sin *capabilities* y `no-new-privileges`;
@@ -114,6 +124,7 @@ git). Ningún valor es sensible.
 | `APP_VERSION` | `dev` | Etiqueta de las imágenes de los servicios |
 | `PRODUCTS_API_HOST_PORT` | `8081` | Puerto de `products-api` en el host |
 | `CLIENTS_API_HOST_PORT` | `8082` | Puerto de `clients-api` en el host |
+| `ORDER_PROCESSOR_HOST_PORT` | `8080` | Puerto de `order-processor` en el host |
 
 Variables de cada servicio (se fijan en `docker-compose.yml`):
 
@@ -123,6 +134,8 @@ Variables de cada servicio (se fijan en `docker-compose.yml`):
 | `products-api` | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo para drenar conexiones al apagar |
 | `clients-api` | `PORT` | `8082` | Puerto HTTP (entero entre 1 y 65535; un valor inválido impide arrancar) |
 | `clients-api` | `NODE_ENV` | `production` | Modo de ejecución de Node.js |
+| `order-processor` | `PORT` | `8080` | Puerto HTTP |
+| `order-processor` | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de cada fase del apagado controlado |
 
 ## Pruebas
 
@@ -138,6 +151,9 @@ npm run typecheck     # usa el TypeScript del proyecto (no `npx tsc`, que puede 
 npm run lint
 npm test              # unitarias
 npm run test:e2e      # endpoint con Supertest
+
+# order-processor (Java 21, Spring Boot 3.5)
+cd order-processor && ./mvnw verify      # Windows: mvnw.cmd verify
 ```
 
 ## Limitaciones conocidas

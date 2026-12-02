@@ -147,6 +147,43 @@ services:
           cpus: "0.5"
           memory: 256m
 
+  order-processor:
+    <<: *hardening
+    build:
+      context: ./order-processor
+    image: b2b-orders/order-processor:${APP_VERSION:-dev}
+    environment:
+      PORT: 8080
+      SHUTDOWN_TIMEOUT: 10s
+    ports:
+      - "127.0.0.1:${ORDER_PROCESSOR_HOST_PORT:-8080}:8080"
+    # Skeleton: it does not use these yet, but the deployment order is already the final one.
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mongodb:
+        condition: service_healthy
+      products-api:
+        condition: service_healthy
+      clients-api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp                 # Tomcat work directory; the rest of the filesystem stays read-only
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 40s      # JVM start-up
+    stop_grace_period: 20s   # > SHUTDOWN_TIMEOUT
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+
 volumes:
   kafka-data:
   mongo-data:

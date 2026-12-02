@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: order-processor
+  threads:
+    virtual:
+      enabled: true          # ADR-001: virtual threads for I/O-bound work
+  lifecycle:
+    timeout-per-shutdown-phase: ${SHUTDOWN_TIMEOUT:10s}
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful         # drain in-flight requests on SIGTERM
+
+management:
+  endpoints:
+    web:
+      # Platform standard: every service exposes GET /health (architecture-proposal §3).
+      base-path: /
+      path-mapping:
+        health: health
+      exposure:
+        include: health      # nothing else is exposed over HTTP
+  endpoint:
+    health:
+      show-details: never    # no internal topology leaked to callers
+
+logging:
+  structured:
+    format:
+      console: ecs           # JSON logs (Elastic Common Schema); service.name comes from spring.application.name
