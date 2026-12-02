@@ -7,11 +7,15 @@ import { PROBLEM_SCHEMA_PATH, PRODUCTS_API_SPEC_PATH } from './constants';
 
 export type SchemaValidator = (data: unknown) => void;
 
-interface OpenApiDocument {
-  components: { schemas: Record<string, unknown> };
+interface SchemaObject {
+  properties?: Record<string, unknown>;
 }
 
-function loadSchemas(contractsDir: string, file: string): OpenApiDocument {
+interface OpenApiDocument {
+  components: { schemas: Record<string, SchemaObject> };
+}
+
+function loadDocument(contractsDir: string, file: string): OpenApiDocument {
   return parse(
     readFileSync(join(contractsDir, file), 'utf8'),
   ) as OpenApiDocument;
@@ -20,34 +24,62 @@ function loadSchemas(contractsDir: string, file: string): OpenApiDocument {
 /**
  * Builds validators straight from the committed OpenAPI contracts, so the suite checks the real services
  * against the agreed contract and not against a copy of it. Throws with every violation on mismatch.
+ * Ajv runs in strict mode: a contract that uses a keyword Ajv does not know fails loudly instead of being ignored.
  */
 export function createContractValidators(contractsDir: string) {
-  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  // `example` is the OpenAPI 3.0 spelling that still appears in specs; it carries no validation.
+  const ajv = new Ajv2020({
+    allErrors: true,
+    strict: true,
+    keywords: ['example'],
+  });
   addFormats(ajv);
 
-  const sources: Array<[string, string]> = [
-    ['problem', PROBLEM_SCHEMA_PATH],
-    ['products-api', PRODUCTS_API_SPEC_PATH],
-  ];
-  for (const [id, file] of sources) {
-    const { components } = loadSchemas(contractsDir, file);
-    ajv.addSchema({ $id: id, components: { schemas: components.schemas } });
+  const documents = new Map<string, OpenApiDocument>();
+  for (const file of [PROBLEM_SCHEMA_PATH, PRODUCTS_API_SPEC_PATH]) {
+    const document = loadDocument(contractsDir, file);
+    documents.set(file, document);
+    ajv.addSchema({
+      $id: file,
+      components: { schemas: document.components.schemas },
+    });
   }
 
-  const validatorFor = (id: string, schema: string): SchemaValidator => {
-    const validate = ajv.getSchema(`${id}#/components/schemas/${schema}`);
-    if (!validate) throw new Error(`schema ${schema} not found in ${id}`);
+  const validatorFor = (
+    file: string,
+    schema: string,
+    options: { closed: boolean } = { closed: false },
+  ): SchemaValidator => {
+    const validate = ajv.getSchema(`${file}#/components/schemas/${schema}`);
+    const declared =
+      documents.get(file)?.components.schemas[schema]?.properties;
+    if (!validate || !declared) {
+      throw new Error(`schema ${schema} not found in ${file}`);
+    }
     return (data) => {
       if (!validate(data)) {
         throw new Error(
           `${schema} contract violation: ${ajv.errorsText(validate.errors)}`,
         );
       }
+      if (options.closed) {
+        // The contract allows additional properties; for what a consumer sees, an extra field is a leak.
+        const extra = Object.keys(data as object).filter(
+          (key) => !(key in declared),
+        );
+        if (extra.length > 0) {
+          throw new Error(
+            `${schema} exposes fields outside the contract: ${extra.join(', ')}`,
+          );
+        }
+      }
     };
   };
 
   return {
-    expectProblem: validatorFor('problem', 'Problem'),
-    expectProduct: validatorFor('products-api', 'Product'),
+    expectProblem: validatorFor(PROBLEM_SCHEMA_PATH, 'Problem'),
+    expectProduct: validatorFor(PRODUCTS_API_SPEC_PATH, 'Product', {
+      closed: true,
+    }),
   };
 }

@@ -2,6 +2,7 @@ import { loadConfig } from '../support/config';
 import {
   FAULT_PRODUCT_UNAVAILABLE,
   HEADER_RETRY_AFTER,
+  PROBLEM_CODES,
 } from '../support/constants';
 import { createContractValidators } from '../support/contracts';
 import { get } from '../support/http-client';
@@ -19,7 +20,9 @@ describe(`products-api fault injection (expected: ${String(config.faultInjection
       expect(res.status).toBe(503);
       expect(res.headers.get(HEADER_RETRY_AFTER)).not.toBeNull();
       expectProblem(res.body);
-      expect(res.body).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+      expect(res.body).toMatchObject({
+        code: PROBLEM_CODES.serviceUnavailable,
+      });
     });
   } else {
     it('should_return_product_not_found_when_fault_injection_is_disabled', async () => {
@@ -27,7 +30,7 @@ describe(`products-api fault injection (expected: ${String(config.faultInjection
 
       expect(res.status).toBe(404);
       expectProblem(res.body);
-      expect(res.body).toMatchObject({ code: 'PRODUCT_NOT_FOUND' });
+      expect(res.body).toMatchObject({ code: PROBLEM_CODES.productNotFound });
     });
   }
 });
