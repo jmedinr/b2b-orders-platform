@@ -74,7 +74,8 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
      ```
    - La imagen de `oasdiff` se fija por *digest* en CI (ver "Consecuencias"). Dos **casos canario** sobre un contrato 3.1, cada uno con una rotura
      conocida que **debe** hacer fallar el control:
-     1. Eliminar un campo obligatorio de la respuesta. Demuestra que `--fail-on` funciona.
+     1. Volver opcional un campo obligatorio de la respuesta y eliminar un valor de un enum de entrada. Demuestra
+        que `--fail-on` funciona.
      2. Una rotura que solo existe en sintaxis 3.1, por ejemplo restringir un parámetro de entrada de
         `type: ["string", "null"]` a `type: "string"`. Demuestra que la herramienta **interpreta** OpenAPI 3.1 y no
         solo lo lee.
