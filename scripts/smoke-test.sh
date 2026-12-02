@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
-# Post-deployment smoke test: verifies that the running platform is usable and correctly isolated,
-# not just that containers started. Exit code 0 = deployment healthy.
+# Post-deployment smoke test: verifies that the running platform is up and correctly isolated (health endpoints,
+# network isolation, Kafka topics, MongoDB primary), not just that containers started. Exit code 0 = deployment
+# healthy. It is deliberately NOT functional: API behaviour is covered by the QA end-to-end suite (./run.sh e2e).
 #
 # Every probe runs from a short-lived container attached to the Compose networks, so the test does not depend on
 # host ports and behaves the same in every environment and on every host OS.
@@ -34,25 +35,6 @@ for target in products-api:8081 clients-api:8082 order-processor:8080; do
     *) fail "$target /health (got: ${body:-no response})" ;;
   esac
 done
-
-echo "products-api"
-body="$(probe "$APPS_NETWORK" "wget -q -T $PROBE_TIMEOUT_SECONDS -O - 'http://products-api:8081/products/PRD-001?market=MX'" || true)"
-case "$body" in
-  *'"productId":"PRD-001"'*) pass "GET /products/PRD-001?market=MX" ;;
-  *) fail "GET /products/PRD-001?market=MX (got: ${body:-no response})" ;;
-esac
-# Fault injection (RF-27, T-35): the expected state is the one the running container was given, except in
-# production, where it must always be off. busybox wget prints the status of a failed request on stderr.
-container="$(docker compose -p "$PROJECT" ps -q products-api 2>/dev/null | head -n 1 || true)"
-configured="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" 2>/dev/null \
-  | sed -n 's/^FAULT_INJECTION_ENABLED=//p' || true)"
-case "$PROJECT" in *-production) expected_faults=false ;; *) expected_faults="${configured:-false}" ;; esac
-fault="$(probe "$APPS_NETWORK" "wget -q -T $PROBE_TIMEOUT_SECONDS -O - 'http://products-api:8081/products/PRD-FAIL-503?market=MX' 2>&1" || true)"
-case "$expected_faults:$fault" in
-  true:*503*) pass "fault injection on, as configured (PRD-FAIL-503 -> 503)" ;;
-  false:*404*) pass "fault injection off (PRD-FAIL-503 -> 404)" ;;
-  *) fail "fault injection must be ${expected_faults} (configured: ${configured:-unset}); PRD-FAIL-503 got: ${fault:-no response}" ;;
-esac
 
 echo "Network isolation (RS-10: the apps network must not reach Kafka or MongoDB)"
 for target in "kafka 9092" "mongodb 27017"; do

@@ -4,13 +4,15 @@
 #   staging:    project b2b-orders-staging,    host ports 1808x
 #   production: project b2b-orders-production, host ports 808x, fault injection always off
 #
-# Both are health-gated and smoke-tested after deploying (the smoke test is read-only). In production it also
-# proves that fault injection is off (T-35).
+# Both are health-gated and verified after deploying with the read-only, non-functional smoke test (health, network
+# isolation, topics, database). In production it also checks the running containers' configuration: fault injection
+# must be off (T-35). That is a deployment safety gate, not a test: API behaviour is checked by the separate QA
+# end-to-end suite (./run.sh e2e), which this script never runs.
 #
 # Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either a
 # local tag b2b-orders/<service>:[staging-verified-]<code version> (built by ./run.sh) or an image pinned by digest.
 #
-# On failure (unhealthy services, failed smoke test, or Ctrl+C) it redeploys the images that were deployed before,
+# On failure (unhealthy services, failed verification, or Ctrl+C) it redeploys the images that were deployed before,
 # for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -25,6 +27,8 @@ DIGEST_REF_PATTERN='^[a-z0-9./_-]+(:[0-9]+)?(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}
 LOCAL_REF_PATTERN='^b2b-orders/(products-api|clients-api|order-processor|kafka-init):(staging-verified-)?[0-9a-f]{7,40}$'
 # service -> variable holding its image (kafka-init included: a broken provisioning image must roll back too)
 SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-processor:ORDER_PROCESSOR_IMAGE kafka-init:KAFKA_INIT_IMAGE"
+
+FAULT_INJECTION_SERVICES="products-api clients-api"   # services that can simulate failures (RF-27)
 
 case "$TARGET" in
   staging)
@@ -103,6 +107,31 @@ if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-time
   compose ps -a
   rollback
   exit 1
+fi
+
+# T-35: fault injection must be off in production. Reads the configuration of the RUNNING containers, so it
+# also catches a value that came from somewhere other than this script. A service that does not define the
+# variable (yet) counts as off.
+fault_injection_services_not_off() {
+  local svc container env_list value
+  for svc in $FAULT_INJECTION_SERVICES; do
+    container="$(compose ps -q "$svc" 2>/dev/null | head -n 1 || true)"
+    [ -n "$container" ] || { echo "$svc (no running container)"; continue; }
+    env_list="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container")" \
+      || { echo "$svc (cannot inspect its configuration)"; continue; }
+    value="$(printf '%s\n' "$env_list" | sed -n 's/^FAULT_INJECTION_ENABLED=//p')"
+    [ "${value:-false}" = "false" ] || echo "$svc (FAULT_INJECTION_ENABLED=${value})"
+  done
+}
+
+if [ "$TARGET" = production ]; then
+  offenders="$(fault_injection_services_not_off)"
+  if [ -n "$offenders" ]; then
+    echo "Production gate failed: fault injection is not off in: ${offenders}" >&2
+    rollback
+    exit 1
+  fi
+  echo "   production gate: fault injection is off in $FAULT_INJECTION_SERVICES"
 fi
 
 if ! sh scripts/smoke-test.sh "$COMPOSE_PROJECT_NAME"; then
