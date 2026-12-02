@@ -1,12 +1,12 @@
-# Continuous integration (ADR-004). Runs ONLY on GitHub-hosted runners: untrusted branch code never touches the
-# local machine. Triggered by pull requests to `release` and reused by deploy.yml before every staging deployment
-# (the Free plan has no branch protection, so the deployment re-runs the checks itself).
+# Continuous integration (ADR-005). Runs ONLY on GitHub-hosted runners: nothing here touches anyone's machine.
+# Deployment is local and manual through ./run.sh (staging, production), so no workflow needs credentials or a
+# self-hosted runner. Runs on every pull request to release and main (it tests the resulting merge commit). No
+# push trigger: CI publishes nothing, and without one the caches it uses can never feed a published artifact.
 name: ci
 
 on:
   pull_request:
-    branches: [release]
-  workflow_call:
+    branches: [release, main]
   workflow_dispatch:
 
 permissions: {}
@@ -153,7 +153,7 @@ jobs:
         run: docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 scan source --config /src/osv-scanner.toml -r /src   # dated exceptions only (RS-11)
       - name: Dockerfiles (hadolint)
         run: |
-          for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile infra/ci-runner/Dockerfile; do
+          for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile; do
             echo "== $f"
             docker run --rm -i hadolint/hadolint:v2.15.1 hadolint --failure-threshold warning - < "$f"
           done
@@ -163,27 +163,49 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
       - name: Workflows (zizmor)
         run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline --config .github/zizmor.yml .github
-      - name: Deploy runner only in deploy.yml (RS-18a, detective; the runner hook is the preventive control)
+      - name: GitHub-hosted runners only, no external reusable workflows (ADR-005)
         run: sh scripts/check-workflow-runners.sh
+      - name: Shell scripts (shellcheck)
+        run: >-
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
+          run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
+          scripts/check-workflow-runners.sh infra/kafka/create-topics.sh
 
+  # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
+  # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
   deployment-test:
-    name: deployment test (full stack)
+    name: deployment test (staging → production)
     needs: [products-api, clients-api, order-processor]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and deploy the whole stack
-        run: docker compose -f docker-compose.yml up -d --build --wait --wait-timeout 300
-      - name: Smoke test
-        run: sh scripts/smoke-test.sh b2b-orders-dev
+      - name: Staging (build from git archive, deploy, smoke test, mark verified)
+        run: ./run.sh staging
+      - name: Free staging (one stack at a time on the runner)
+        run: ./run.sh down staging
+      - name: Production (promote the verified images)
+        run: ./run.sh production
+      - name: Production refuses code that did not pass staging
+        run: |
+          echo unverified > unverified.txt
+          git add unverified.txt
+          git -c user.name=ci -c user.email=ci@localhost commit -q -m "unverified change"
+          if ./run.sh production > refusal.log 2>&1; then echo "production accepted unverified code" >&2; exit 1; fi
+          cat refusal.log
+          # It must refuse for the right reason, not because of any other error.
+          grep -q "has not passed staging" refusal.log
       - name: Logs on failure
         if: failure()
-        run: docker compose -f docker-compose.yml logs --no-color --tail 200
+        run: |
+          docker compose -p b2b-orders-staging -f docker-compose.yml logs --no-color --tail 200 || true
+          docker compose -p b2b-orders-production -f docker-compose.yml logs --no-color --tail 200 || true
       - name: Tear down
         if: always()
-        run: docker compose -f docker-compose.yml down -v
+        run: |
+          ./run.sh down staging -v || true
+          ./run.sh down production -v || true

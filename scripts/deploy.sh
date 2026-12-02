@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Deploys already-built images, pinned by digest, to a local environment (ADR-004). Never builds.
+# Deploys already-built images to a local environment (ADR-005). Never builds; ./run.sh builds and calls this.
 #
-#   staging    (branch release): project b2b-orders-staging,    host ports 1808x, smoke test after deploying
-#   production (branch main):    project b2b-orders-production, host ports 808x,  health-gated deploy only
+#   staging:    project b2b-orders-staging,    host ports 1808x, smoke test after deploying
+#   production: project b2b-orders-production, host ports 808x,  health-gated deploy only
 #
-# Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE,
-# each in the form registry/name@sha256:<64 hex>.
+# Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either a
+# local tag b2b-orders/<service>:[staging-verified-]<code version> (built by ./run.sh) or an image pinned by digest.
 #
-# On failure (unhealthy services, failed smoke test, or the job being cancelled) it redeploys the images that were
-# deployed before, for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
+# On failure (unhealthy services, failed smoke test, or Ctrl+C) it redeploys the images that were deployed before,
+# for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # always run from the repository root
@@ -17,6 +17,9 @@ TARGET="${1:?usage: deploy.sh staging|production}"
 DEPLOY_COMPOSE_FILE="docker-compose.yml"   # never the override: no Kafka/MongoDB host ports in deployments (RS-10)
 WAIT_TIMEOUT_SECONDS="${DEPLOY_WAIT_TIMEOUT_SECONDS:-300}"
 DIGEST_REF_PATTERN='^[a-z0-9./_-]+(:[0-9]+)?(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}$'
+# Local build tagged with the code version (git tree) it came from, or its staging-verified tag. Never "latest".
+# The tag must identify the source.
+LOCAL_REF_PATTERN='^b2b-orders/(products-api|clients-api|order-processor|kafka-init):(staging-verified-)?[0-9a-f]{7,40}$'
 # service -> variable holding its image (kafka-init included: a broken provisioning image must roll back too)
 SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-processor:ORDER_PROCESSOR_IMAGE kafka-init:KAFKA_INIT_IMAGE"
 
@@ -35,7 +38,10 @@ esac
 for entry in $SERVICES; do
   var="${entry#*:}"
   value="${!var:-}"
-  [[ "$value" =~ $DIGEST_REF_PATTERN ]] || { echo "$var must be an image pinned by digest (got '${value}')" >&2; exit 2; }
+  if ! [[ "$value" =~ $DIGEST_REF_PATTERN || "$value" =~ $LOCAL_REF_PATTERN ]]; then
+    echo "$var must be b2b-orders/<service>:[staging-verified-]<version> or pinned by digest (got '${value}')" >&2
+    exit 2
+  fi
 done
 
 compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$DEPLOY_COMPOSE_FILE" "$@"; }
@@ -51,7 +57,8 @@ fi
 rollback_tag() { echo "b2b-orders/$1:rollback-${COMPOSE_PROJECT_NAME}"; }
 
 echo "== Deploy to $TARGET ($COMPOSE_PROJECT_NAME)"
-echo "   actor=${GITHUB_ACTOR:-local} commit=${GITHUB_SHA:-unknown} run=${GITHUB_RUN_ID:-local}"
+# Audit line. The OS user is a hint, not proof of identity: this is a single-person local deployment (ADR-005).
+echo "   os_user=$(id -un 2>/dev/null || echo unknown) at=$(date -u +%FT%TZ) source=${DEPLOY_SOURCE:-manual}"
 for entry in $SERVICES; do var="${entry#*:}"; echo "   $var=${!var}"; done
 
 # Snapshot the previous deployment: every service, running or not (kafka-init is a one-shot that has exited).
@@ -88,7 +95,7 @@ rollback() {
 }
 trap 'echo "== Deployment interrupted" >&2; rollback; exit 130' INT TERM
 
-# --pull missing: our images are pinned by digest; infrastructure images keep the exact tags in the compose file.
+# --pull missing: our images are local builds tagged by commit; infrastructure images keep their exact tags.
 if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
   compose ps -a
   rollback

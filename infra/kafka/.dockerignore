@@ -1,0 +1,4 @@
+# Only the provisioning script is copied; keep everything else (and any secret) out of the build context.
+*
+!Dockerfile
+!create-topics.sh

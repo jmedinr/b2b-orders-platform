@@ -1,4 +1,0 @@
-# Custom label of the deploy-only self-hosted runner (ADR-004, infra/ci-runner).
-self-hosted-runner:
-  labels:
-    - b2b-deploy
