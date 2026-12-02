@@ -15,6 +15,11 @@ un propietario y cualquier cambio pasa por PR con aprobación del propietario y 
 Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.valid.json`, `*.approved.json` y
 `*.rejected.json` debe validar contra su esquema; los `*.invalid-*.json` deben fallar.
 
+`examples/http/` contiene fixtures de respuestas HTTP (`<api>.<operación>.<caso>.json`) a partir de las que el
+**consumidor** (`order-processor`) construye sus stubs WireMock. Su propietario es el equipo consumidor y deben
+validar contra la especificación vigente del proveedor. En `CODEOWNERS`, el directorio requiere la aprobación del
+consumidor y del proveedor afectado.
+
 ---
 
 ## Convenciones transversales

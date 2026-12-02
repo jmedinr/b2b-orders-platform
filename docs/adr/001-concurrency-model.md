@@ -36,6 +36,9 @@ Dos niveles de concurrencia, cada uno con su mecanismo:
    `Executors.newVirtualThreadPerTaskExecutor()` usado con *try-with-resources* para lanzar en paralelo la consulta
    del cliente y las de productos. Un `Semaphore` limita a 8 las llamadas simultáneas a `products-api` por pedido.
    Al cerrar el *executor* (éxito, error o presupuesto agotado) se cancelan las tareas pendientes.
+   El *executor*, el semáforo y el presupuesto de 10 s viven en la **capa de aplicación** (`ProcessOrderService`),
+   que solo usa `java.util.concurrent`, no Spring. Los puertos de catálogo consultan un producto por llamada y no
+   conocen la concurrencia. Los reintentos quedan dentro del adaptador HTTP.
 
 Parámetros asociados (detalle en la propuesta, §5):
 

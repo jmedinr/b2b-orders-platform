@@ -64,12 +64,20 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
    - `oasdiff breaking` contra `main` bloquea los cambios incompatibles no versionados. **Por defecto `oasdiff`
      devuelve código 0 aunque encuentre cambios incompatibles**, así que el comando exacto es:
      ```sh
-     git show origin/main:contracts/openapi/products-api.yaml > /tmp/base.yaml
-     oasdiff breaking /tmp/base.yaml contracts/openapi/products-api.yaml --fail-on ERR
+     # Se extrae todo contracts/openapi de main conservando la estructura, para que resuelvan
+     # las referencias relativas ($ref: ./common/problem.yaml).
+     mkdir -p /tmp/base && git archive origin/main contracts/openapi | tar -x -C /tmp/base
+     spec=contracts/openapi/products-api.yaml
+     if [ -f "/tmp/base/$spec" ]; then      # una especificación nueva aún no existe en main
+       oasdiff breaking "/tmp/base/$spec" "$spec" --fail-on ERR
+     fi
      ```
-   - La versión de `oasdiff` se fija en CI. Un **caso canario** compara un contrato 3.1 contra una copia con un
-     cambio incompatible conocido (se elimina un campo obligatorio de la respuesta) y **debe** fallar: así se
-     demuestra que el control funciona y que la herramienta interpreta OpenAPI 3.1.
+   - La versión de `oasdiff` se fija en CI. Dos **casos canario** sobre un contrato 3.1, cada uno con una rotura
+     conocida que **debe** hacer fallar el control:
+     1. Eliminar un campo obligatorio de la respuesta. Demuestra que `--fail-on` funciona.
+     2. Una rotura que solo existe en sintaxis 3.1, por ejemplo restringir un parámetro de entrada de
+        `type: ["string", "null"]` a `type: "string"`. Demuestra que la herramienta **interpreta** OpenAPI 3.1 y no
+        solo lo lee.
    - Redocly lint sobre el resultado.
 4. **Contenedores y producción:** `OPENAPI_EXPORT_PATH` no se define y el servicio nunca escribe archivos. La
    especificación se sirve en `GET /openapi.json`; la UI de documentación solo se activa en desarrollo.
