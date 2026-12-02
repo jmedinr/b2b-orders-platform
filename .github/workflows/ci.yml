@@ -163,10 +163,8 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
       - name: Workflows (zizmor)
         run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline --config .github/zizmor.yml .github
-      - name: Self-hosted runner only in deploy.yml (RS-18a)
-        run: |
-          offenders="$(grep -l 'self-hosted' .github/workflows/*.yml | grep -v '/deploy.yml$' || true)"
-          if [ -n "$offenders" ]; then echo "self-hosted runner used outside deploy.yml: $offenders"; exit 1; fi
+      - name: Deploy runner only in deploy.yml (RS-18a, detective; the runner hook is the preventive control)
+        run: sh scripts/check-workflow-runners.sh
 
   deployment-test:
     name: deployment test (full stack)
@@ -182,7 +180,7 @@ jobs:
       - name: Build and deploy the whole stack
         run: docker compose -f docker-compose.yml up -d --build --wait --wait-timeout 300
       - name: Smoke test
-        run: sh scripts/smoke-test.sh b2b-orders
+        run: sh scripts/smoke-test.sh b2b-orders-dev
       - name: Logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml logs --no-color --tail 200

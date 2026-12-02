@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Deploys already-built images, pinned by digest, to a local environment (ADR-004). Never builds.
 #
-#   staging    (branch release): project b2b-orders-staging, host ports 1808x, smoke test after deploying
-#   production (branch main):    project b2b-orders,         host ports 808x,  health-gated deploy only
+#   staging    (branch release): project b2b-orders-staging,    host ports 1808x, smoke test after deploying
+#   production (branch main):    project b2b-orders-production, host ports 808x,  health-gated deploy only
 #
 # Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE,
-# each in the form registry/name@sha256:<digest>.
-# On failure it redeploys the images that were running before and exits non-zero.
+# each in the form registry/name@sha256:<64 hex>.
+#
+# On failure (unhealthy services, failed smoke test, or the job being cancelled) it redeploys the images that were
+# deployed before, for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
+cd "$(dirname "${BASH_SOURCE[0]}")/.."   # always run from the repository root
 
 TARGET="${1:?usage: deploy.sh staging|production}"
-COMPOSE_FILE="docker-compose.yml"   # never the override: no Kafka/MongoDB host ports in deployments (RS-10)
-WAIT_TIMEOUT_SECONDS=${DEPLOY_WAIT_TIMEOUT_SECONDS:-300}
-APP_SERVICES="products-api clients-api order-processor"
+DEPLOY_COMPOSE_FILE="docker-compose.yml"   # never the override: no Kafka/MongoDB host ports in deployments (RS-10)
+WAIT_TIMEOUT_SECONDS="${DEPLOY_WAIT_TIMEOUT_SECONDS:-300}"
+DIGEST_REF_PATTERN='^[a-z0-9./_-]+(:[0-9]+)?(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}$'
+# service -> variable holding its image (kafka-init included: a broken provisioning image must roll back too)
+SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-processor:ORDER_PROCESSOR_IMAGE kafka-init:KAFKA_INIT_IMAGE"
 
 case "$TARGET" in
   staging)
@@ -21,51 +26,62 @@ case "$TARGET" in
     export PRODUCTS_API_HOST_PORT=18081 CLIENTS_API_HOST_PORT=18082 ORDER_PROCESSOR_HOST_PORT=18080
     RUN_SMOKE_TEST=true ;;
   production)
-    export COMPOSE_PROJECT_NAME="b2b-orders"
+    export COMPOSE_PROJECT_NAME="b2b-orders-production"
     export PRODUCTS_API_HOST_PORT=8081 CLIENTS_API_HOST_PORT=8082 ORDER_PROCESSOR_HOST_PORT=8080
     RUN_SMOKE_TEST=false ;;
   *) echo "unknown target '$TARGET' (staging|production)" >&2; exit 2 ;;
 esac
 
-for var in PRODUCTS_API_IMAGE CLIENTS_API_IMAGE ORDER_PROCESSOR_IMAGE KAFKA_INIT_IMAGE; do
+for entry in $SERVICES; do
+  var="${entry#*:}"
   value="${!var:-}"
-  [[ "$value" == *@sha256:* ]] || { echo "$var must be pinned by digest (got '${value}')" >&2; exit 2; }
+  [[ "$value" =~ $DIGEST_REF_PATTERN ]] || { echo "$var must be an image pinned by digest (got '${value}')" >&2; exit 2; }
 done
 
-compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$COMPOSE_FILE" "$@"; }
-image_var() { local name="${1//-/_}"; echo "${name^^}_IMAGE"; }   # products-api -> PRODUCTS_API_IMAGE
+compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$DEPLOY_COMPOSE_FILE" "$@"; }
+rollback_tag() { echo "b2b-orders/$1:rollback-${COMPOSE_PROJECT_NAME}"; }
 
 echo "== Deploy to $TARGET ($COMPOSE_PROJECT_NAME)"
 echo "   actor=${GITHUB_ACTOR:-local} commit=${GITHUB_SHA:-unknown} run=${GITHUB_RUN_ID:-local}"
-for var in PRODUCTS_API_IMAGE CLIENTS_API_IMAGE ORDER_PROCESSOR_IMAGE KAFKA_INIT_IMAGE; do
-  echo "   $var=${!var}"
-done
+for entry in $SERVICES; do var="${entry#*:}"; echo "   $var=${!var}"; done
 
-# Remember what is running now, under a local tag, so a failed deployment can return to it.
-rollback_available=false
-for svc in $APP_SERVICES; do
-  container="$(compose ps -q "$svc" 2>/dev/null || true)"
+# Snapshot the previous deployment: every service, running or not (kafka-init is a one-shot that has exited).
+# Stale tags from older deployments are removed first, so a rollback can never mix versions.
+rollback_available=true
+for entry in $SERVICES; do
+  svc="${entry%%:*}"
+  docker image rm "$(rollback_tag "$svc")" >/dev/null 2>&1 || true
+  container="$(compose ps -a -q "$svc" 2>/dev/null | head -n 1 || true)"
   if [ -n "$container" ]; then
-    docker tag "$(docker inspect -f '{{.Image}}' "$container")" "b2b-orders/${svc}:rollback-${COMPOSE_PROJECT_NAME}"
-    rollback_available=true
+    docker tag "$(docker inspect -f '{{.Image}}' "$container")" "$(rollback_tag "$svc")"
+  else
+    rollback_available=false
   fi
 done
 
+rolled_back=false
 rollback() {
+  $rolled_back && return
+  rolled_back=true
   if [ "$rollback_available" != true ]; then
-    echo "== No previous deployment to roll back to" >&2
+    echo "== No complete previous deployment to roll back to; leaving $COMPOSE_PROJECT_NAME as is" >&2
     return
   fi
-  echo "== Rolling back $COMPOSE_PROJECT_NAME to the previous images" >&2
-  for svc in $APP_SERVICES; do
-    export "$(image_var "$svc")=b2b-orders/${svc}:rollback-${COMPOSE_PROJECT_NAME}"
+  echo "== Rolling back $COMPOSE_PROJECT_NAME to the previous images (data is not rolled back)" >&2
+  for entry in $SERVICES; do
+    export "${entry#*:}=$(rollback_tag "${entry%%:*}")"
   done
-  compose up -d --no-build --pull never --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS" \
-    && echo "== Rollback done" >&2 || echo "== Rollback FAILED: manual intervention needed" >&2
+  if compose up -d --no-build --pull never --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
+    echo "== Rollback done" >&2
+  else
+    echo "== Rollback FAILED: manual intervention needed" >&2
+  fi
 }
+trap 'echo "== Deployment interrupted" >&2; rollback; exit 130' INT TERM
 
-if ! compose up -d --no-build --pull always --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
-  compose ps
+# --pull missing: our images are pinned by digest; infrastructure images keep the exact tags in the compose file.
+if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
+  compose ps -a
   rollback
   exit 1
 fi
@@ -75,5 +91,6 @@ if [ "$RUN_SMOKE_TEST" = true ] && ! sh scripts/smoke-test.sh "$COMPOSE_PROJECT_
   exit 1
 fi
 
+trap - INT TERM
 compose ps
 echo "== $TARGET deployed"

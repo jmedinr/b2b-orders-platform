@@ -5,12 +5,12 @@
 # Every probe runs from a short-lived container attached to the Compose networks, so the test does not depend on
 # host ports and behaves the same from a developer terminal and from the containerized deploy runner.
 #
-# Usage: sh scripts/smoke-test.sh [compose-project]       (default: $COMPOSE_PROJECT_NAME or b2b-orders)
+# Usage: sh scripts/smoke-test.sh [compose-project]       (default: $COMPOSE_PROJECT_NAME or b2b-orders-dev)
 set -eu
 
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows: keep container paths (/opt/...) untouched
 
-PROJECT="${1:-${COMPOSE_PROJECT_NAME:-b2b-orders}}"
+PROJECT="${1:-${COMPOSE_PROJECT_NAME:-b2b-orders-dev}}"
 APPS_NETWORK="${PROJECT}_apps"
 PROBE_IMAGE="busybox:1.37.0"
 PROBE_TIMEOUT_SECONDS=5
