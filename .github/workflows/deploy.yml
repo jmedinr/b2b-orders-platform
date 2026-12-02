@@ -183,7 +183,11 @@ jobs:
   verify:
     name: mark images as verified on staging
     needs: [publish, deploy]
-    if: github.ref_name == 'release' && needs.deploy.result == 'success'
+    # Explicit status check: without it GitHub adds an implicit success() over the whole needs chain, and the
+    # skipped `promote` job (an ancestor through `deploy`) would skip this job on every release run.
+    if: >-
+      !cancelled() && github.ref_name == 'release' &&
+      needs.publish.result == 'success' && needs.deploy.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -216,7 +220,7 @@ jobs:
   cleanup:
     name: prune old images
     needs: verify
-    if: github.ref_name == 'release'
+    if: ${{ !cancelled() && github.ref_name == 'release' && needs.verify.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

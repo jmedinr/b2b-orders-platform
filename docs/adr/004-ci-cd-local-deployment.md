@@ -158,7 +158,12 @@ toca staging ni production.
   anteriores y termina en error.
   - Si no había un despliegue anterior completo, no mezcla versiones: deja el entorno como está y lo informa.
   - Los datos (MongoDB, Kafka) no se revierten.
-  - Verificado el 2026-12-02 con imágenes rotas en staging.
+  - Verificado el 2026-12-02 con imágenes rotas en staging (`products-api` y `kafka-init`).
+  - **Al cancelar un job, el rollback es *best effort*:** bash ejecuta el `trap` cuando termina el `compose up` en
+    curso, y GitHub mata un job cancelado en unos segundos, antes de que un rollback con `--wait` termine. Tras una
+    cancelación conviene revisar el entorno a mano.
+- Si el stack antiguo `b2b-orders` (de antes de separar los proyectos) sigue corriendo, `deploy.sh` se niega a
+  desplegar e indica cómo detenerlo, en vez de chocar con los puertos 808x.
 - El log del job registra quién, qué commit y qué *digests*: es el rastro de auditoría.
 - `concurrency` serializa los despliegues por rama sin interrumpir el que está en curso. GitHub mantiene como
   máximo una ejecución pendiente por grupo: con varios push seguidos, las intermedias se cancelan y solo se

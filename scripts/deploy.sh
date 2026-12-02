@@ -39,6 +39,15 @@ for entry in $SERVICES; do
 done
 
 compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$DEPLOY_COMPOSE_FILE" "$@"; }
+
+# Before environments had their own project names, everything ran as "b2b-orders" on ports 808x. A leftover of that
+# stack would make the first production deployment fail on busy ports with nothing to roll back to.
+LEGACY_PROJECT="b2b-orders"
+if [ -n "$(docker compose -p "$LEGACY_PROJECT" ps -q 2>/dev/null || true)" ]; then
+  echo "A stack from the old project name '$LEGACY_PROJECT' is still running and may hold ports 808x." >&2
+  echo "Stop it once (keeps its volumes):  docker compose -p $LEGACY_PROJECT down" >&2
+  exit 2
+fi
 rollback_tag() { echo "b2b-orders/$1:rollback-${COMPOSE_PROJECT_NAME}"; }
 
 echo "== Deploy to $TARGET ($COMPOSE_PROJECT_NAME)"

@@ -25,11 +25,23 @@ RUNNER_PIDS=512
 command -v gh >/dev/null || { echo "gh CLI is required" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "Run 'gh auth login' first" >&2; exit 1; }
 
-trap 'echo; echo "Stopping deploy runner"; exit 130' INT TERM
+runner_id=""
+delete_registration() {
+  # Ephemeral runners deregister after their job; this also removes one that never got a job (or on Ctrl+C).
+  if [[ "${runner_id}" =~ ^[0-9]+$ ]]; then
+    gh api -X DELETE "repos/${REPO}/actions/runners/${runner_id}" >/dev/null 2>&1 || true
+  fi
+  runner_id=""
+}
+trap 'echo; echo "Stopping deploy runner"; delete_registration; exit 130' INT TERM
 
 cd "$(git rev-parse --show-toplevel)"
-git fetch --quiet origin
-echo "Building runner image ${IMAGE} from ${SOURCE_REF}:infra/ci-runner ..."
+git fetch --quiet origin || { echo "git fetch failed: the runner image is built from ${SOURCE_REF}, which needs network access to GitHub" >&2; exit 1; }
+if [ "${SOURCE_REF}" != "origin/main" ]; then
+  echo "WARNING: building the runner (and its security hook) from ${SOURCE_REF}, not origin/main." >&2
+  echo "         Only do this for the first bootstrap from origin/release; see README." >&2
+fi
+echo "Building runner image ${IMAGE} from ${SOURCE_REF}:infra/ci-runner (commit $(git rev-parse --short "${SOURCE_REF}")) ..."
 # The archive of that tree is the build context: no host paths involved (also avoids Git Bash path translation).
 git archive --format=tar "${SOURCE_REF}:infra/ci-runner" | docker build --quiet -t "${IMAGE}" - >/dev/null
 
@@ -47,6 +59,12 @@ while true; do
   runner_id="${jit%% *}"
   jit_config="${jit#* }"
   unset jit
+  if ! [[ "${runner_id}" =~ ^[0-9]+$ ]] || [ -z "${jit_config}" ] || [ "${jit_config}" = "null" ]; then
+    echo "Unexpected JIT response from GitHub; retrying in ${RETRY_DELAY_SECONDS}s" >&2
+    runner_id=""
+    sleep "${RETRY_DELAY_SECONDS}"
+    continue
+  fi
 
   echo "[$(date -u +%FT%TZ)] ${name} waiting for one deploy job..."
   # --group-add 0: the Docker Desktop socket is root:root 0660. Socket access is root-equivalent by design
@@ -63,6 +81,5 @@ while true; do
     sleep "${RETRY_DELAY_SECONDS}"
   fi
   unset jit_config
-  # Ephemeral runners deregister after their job; this also removes one that never got a job.
-  gh api -X DELETE "repos/${REPO}/actions/runners/${runner_id}" >/dev/null 2>&1 || true
+  delete_registration
 done

@@ -276,6 +276,14 @@ feature/* ──PR──▶ release ──▶ CI completo ──▶ imágenes en
 3. **Memoria:** con staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
 4. **Recomendado:** hacer de `release` la rama por defecto del repositorio (*Settings → General*). Así los PR y las
    actualizaciones de seguridad de Dependabot apuntan a `release` en lugar de a `main`.
+5. **Migración única:** si alguna vez corriste el stack con el nombre antiguo `b2b-orders` (antes de separar los
+   proyectos), detenlo con `docker compose -p b2b-orders down`. `deploy.sh` se niega a desplegar mientras siga
+   activo.
+6. **Prueba del runner con una rama señuelo (una vez, antes de confiar en él).**
+   - Con el runner corriendo, sube una rama desechable con un workflow que apunte a `runs-on: [self-hosted,
+     b2b-deploy]` y que intente sobrescribir `GITHUB_WORKFLOW_REF` y `GITHUB_JOB` en `env:`.
+   - El job debe fallar en el *hook* con "Deploy runner refused this job".
+   - Después borra la rama. Hasta hacer esta prueba, RS-18a se considera pendiente en el modelo de amenazas.
 
 ### Desplegar a mano (sin CI)
 

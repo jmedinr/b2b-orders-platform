@@ -9,7 +9,8 @@
 # event push, job id `deploy`. Anything else fails before any step of the job runs.
 set -eu
 
-EXPECTED_REPOSITORY="${B2B_EXPECTED_REPOSITORY:-jmedinr/b2b-orders-platform}"
+# Hardcoded on purpose: no environment override, so nothing outside this file can widen what the runner accepts.
+EXPECTED_REPOSITORY="jmedinr/b2b-orders-platform"
 EXPECTED_WORKFLOW="${EXPECTED_REPOSITORY}/.github/workflows/deploy.yml"
 
 refuse() {
