@@ -13,6 +13,7 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | El contrato `orders.created.v1` no acotaba `eventVersion`, `quantity`, `unitPrice`, ni el formato de `eventId` y `channel`. | Topes acordados con el dueño del contrato y publicados en el esquema: `eventVersion` ≤ 2³¹−1, `quantity` ≤ 1 000 000, `unitPrice` ≤ 10⁹ con 2 decimales, patrones para `eventId` y `channel`. | El modelo de amenazas mostró casos de abuso reales: una versión inflada bloquea el pedido para siempre, los totales pueden desbordar `Decimal128`, el redondeo se explota con precios de 3 o más decimales, y CRLF en `eventId` llega a logs y cabeceras. |
 | 2026-12-02 | El enunciado no pide CD. | Se añade CI/CD con despliegue automático en el Docker local; sus requisitos de seguridad (RS-18a–j) entran en el alcance como **Obl. (CD)**. | Decisión del equipo para simular despliegues continuos. Un runner propio con acceso al socket de Docker equivale a root en el host, así que, si existe, sus controles son obligatorios. |
 | 2026-12-02 | — | La configuración de tiempo de los tópicos (`message.timestamp.*`, T-29) se aplicará en la provisión de tópicos (fase 3), no en CI. | Es configuración del despliegue, que se versiona con la topología. |
+| 2026-12-02 | `technical-leadership.md` §4: *trunk-based* hacia `main`. | Flujo `feature/*` → `release` → `main`, con dos entornos locales: **staging** (rama `release`, donde se prueba todo) y **production** (rama `main`, entregable final, solo despliega). `main` promueve las mismas imágenes de `release`, localizadas por el hash del árbol de código, y falla si no existen ([ADR-004](adr/004-ci-cd-local-deployment.md)). | Decisión del equipo: probar en un ambiente de testing antes de llegar al entregable, sin reconstruir artefactos entre uno y otro. |
 
 ## 2. Nueva evidencia o restricciones encontradas
 
@@ -38,6 +39,12 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | Sin `DAC_OVERRIDE`, MongoDB arranca con datos nuevos pero queda *unhealthy* tras reiniciar con datos existentes: el *healthcheck* ejecuta `mongosh` como root con `HOME=/data/db`, que pertenece al usuario `mongodb`. | Se conserva `DAC_OVERRIDE` (justificado en `docker-compose.yml`); `mongod` corre como uid 999 sin *capabilities* efectivas. |
 | 2026-12-02 | Spring escribe el `timestamp` con nanosegundos; Go y NestJS, con milisegundos. | Aceptado y documentado en el README (ISO-8601 válido; los consumidores lo parsean como fecha). `LogSchemaTest` protege el esquema de Java; una mutación del renombrado lo hace fallar. |
 | 2026-12-02 | Versiones fuera de soporte detectadas en la revisión de seguridad (fechas de endoflife.date): Go 1.24 (EOL 2026-02-10); Kafka 4.1 ya no está entre las últimas líneas. | Go 1.27.4 para compilar (`go 1.26` mínimo en `go.mod`), Kafka 4.3.2; imágenes fijadas a la versión de parche exacta. |
+| 2026-12-02 | Plan **Free** con repo privado: sin ramas protegidas ni *rulesets*, sin *environments* y sin atestaciones de artefactos (verificado en la documentación de GitHub). | ADR-004 compensa: CI re-ejecutado antes de cada despliegue a staging, `main` solo promueve lo probado en `release`, despliegue por *digest*, supuesto de un único colaborador. |
+| 2026-12-02 | El *healthcheck* de Kafka (`kafka-broker-api-versions.sh`) arrancaba una JVM que heredaba `-Xms256m` del broker. Con dos stacks en la máquina tardaba 12–18 s (timeout de 10 s), dejaba a Kafka al 100 % de CPU en reposo y lo marcaba *unhealthy*: el primer intento de *rollback* falló por eso. | Sonda TCP de 1 ms (`/dev/tcp`) y comprobación de protocolo una sola vez en `kafka-init`, que reintenta hasta que el broker responde. CPU de Kafka en reposo: de 100 % a ~3 %. El *rollback* se repitió y funcionó. |
+| 2026-12-02 | La imagen oficial `actions-runner` no trae el plugin de Docker Compose y da `sudo` sin contraseña al usuario `runner`. El socket de Docker Desktop es `root:root 0660`. | Imagen propia con Compose verificado por checksum y sin `sudo`; el runner entra al socket con `--group-add 0`. |
+| 2026-12-02 | `zizmor` recomienda la sintaxis `$/…` para workflows reutilizables y `actionlint` 1.7.12 la rechaza. | Se mantiene la forma documentada `./.github/workflows/ci.yml` y se desactiva esa regla en `.github/zizmor.yml`, con el motivo. |
+| 2026-12-02 | `zizmor` señala la falta de *cooldown* en Dependabot. | Las actualizaciones esperan 7 días tras la publicación: las versiones maliciosas suelen retirarse antes. |
+| 2026-12-02 | Docker Hub gratuito permite un solo repo privado y exigiría tokens de larga duración. | Las imágenes se publican en GHCR con el `GITHUB_TOKEN` efímero de cada ejecución. |
 
 ## 3. Deuda técnica consciente
 
@@ -50,6 +57,9 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Puerto de gestión de Spring compartido con el tráfico. | Si se exponen más endpoints de *actuator*, quedarían en el mismo listener. | `management.server.port` aparte (sin publicar) cuando se añadan *readiness* o métricas. |
 | HSTS de `helmet` con `includeSubDomains` y `upgrade-insecure-requests`, sin efecto en HTTP local. | En producción podría romper subdominios hermanos sin TLS. | Definir HSTS en el *gateway* o *ingress* cuando exista TLS, y ajustar `helmet` en consecuencia. |
 | Errores de configuración muestran el valor recibido. | Hoy solo puertos y duraciones; con URIs de MongoDB o Kafka con credenciales se filtrarían a los logs. | No repetir valores de variables sensibles en los mensajes de error al añadirlas. |
+| Imágenes publicadas sin firma ni atestación (no disponibles en repos privados con Free). | La integridad se apoya en el *digest* de la misma ejecución y en la promoción por árbol de código; no hay prueba criptográfica de origen. | cosign con clave en un secreto de repositorio, o atestaciones al cambiar de plan. |
+| La red `data` no es `internal`: Kafka y MongoDB tienen salida a Internet. | Un contenedor comprometido de esa red podría exfiltrar datos. | `internal: true` con una red aparte para los puertos de desarrollo. |
+| El runner solo funciona mientras `run-runner.sh` está corriendo en la máquina local. | Los despliegues quedan en cola si no está. | Servicio del sistema operativo, o el runner como servicio de Compose con otro mecanismo de registro. |
 
 ## 4. Funcionalidades no terminadas
 
@@ -60,7 +70,9 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Riesgo | Mitigación actual |
 |---|---|
 | **Spring Boot 3.5 sin soporte *open source* desde el 2026-06-30** (endoflife.date; el soporte comercial llega a 2032-06-30). No habrá parches públicos de seguridad. | El enunciado exige Spring Boot 3.x. Se usa el último parche publicado (3.5.16). En producción: soporte comercial o migración planificada a Spring Boot 4. Revisar esta decisión al cerrar la prueba. |
-| Kafka y MongoDB sin autenticación: el límite de confianza es la red de Compose. | Redes separadas (`data` / `apps`): solo `order-processor` alcanza Kafka y MongoDB. Puertos del host solo en `127.0.0.1`. |
+| Kafka y MongoDB sin autenticación: el límite de confianza es la red de Compose. | Redes separadas (`data` / `apps`): solo `order-processor` alcanza Kafka y MongoDB. Lo verifica el *smoke test*. En staging y production no se publican en el host; en desarrollo manual, solo en `127.0.0.1`. |
+| El runner local monta el socket de Docker: equivale a root en la máquina (T-34). | Repo privado con un colaborador, runner efímero que solo ejecuta `deploy.yml` desde `release`/`main`, sin `sudo` ni *capabilities*, build y pruebas en GitHub. Aceptado en ADR-004. |
+| Sin ramas protegidas, un push directo a `release` o `main` despliega sin PR. | Disciplina organizativa; el CI se re-ejecuta antes de staging; `main` solo despliega imágenes ya probadas en `release`. |
 
 ## 6. Siguiente cambio con más tiempo
 
