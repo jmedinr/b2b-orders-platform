@@ -57,9 +57,11 @@ export function buildOpenApiDocument(
 
 /** The specification as committed in contracts/openapi/clients-api.yaml. */
 export async function generateSpecYaml(): Promise<string> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger: false,
-  });
+  const app = await NestFactory.create<NestExpressApplication>(
+    // Fault injection changes no documented behaviour: the contract never depends on the flag.
+    AppModule.forRoot({ faultInjectionEnabled: false }),
+    { logger: false },
+  );
   try {
     const body = dump(buildOpenApiDocument(app), {
       lineWidth: -1,

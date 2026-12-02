@@ -15,11 +15,23 @@ export interface TestApp {
   readonly logs: CapturedLogs;
 }
 
-/** Builds the app with the same wiring as main.ts (configureApp) and captures what it logs. */
+export interface TestAppOptions {
+  /** Same switch as FAULT_INJECTION_ENABLED. Off by default, like in production. */
+  readonly faultInjectionEnabled?: boolean;
+}
+
+/** Builds the app with the same wiring as main.ts (AppModule.forRoot + configureApp) and captures what it logs. */
 export async function createTestApp(
   customize: (builder: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+  options: TestAppOptions = {},
 ): Promise<TestApp> {
-  const builder = Test.createTestingModule({ imports: [AppModule] });
+  const builder = Test.createTestingModule({
+    imports: [
+      AppModule.forRoot({
+        faultInjectionEnabled: options.faultInjectionEnabled ?? false,
+      }),
+    ],
+  });
   const moduleRef = await customize(builder).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   const logs: CapturedLogs = { info: [], warn: [], error: [] };

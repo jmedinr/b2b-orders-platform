@@ -215,7 +215,7 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
-| `products-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y el *smoke test* lo comprueba) |
+| `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza a `false`; el *smoke test* lo comprueba en `products-api`). Con un valor distinto de `true`/`false` el servicio no arranca |
 
 ### Probar las APIs
 
@@ -254,7 +254,11 @@ Los datos semilla (7 clientes, con todos los mercados, segmentos y regímenes fi
 | `PRD-SLOW` | 200 tras 3 s (más que el *read timeout* de 1.5 s) | Transitorio |
 | `PRD-FAIL-404-RAW` | 404 de texto plano, sin `code` del contrato | Definitivo |
 | `PRD-FAIL-ENUM` | 200 con `taxCategory: LUXURY`, fuera del contrato | Definitivo |
+| `CLI-FAIL-429` (`clients-api`) | 429 `RATE_LIMITED` con `Retry-After: 1` | Transitorio |
+| `CLI-FAIL-400` (`clients-api`) | 400 `INVALID_PARAMETER` | Definitivo |
 
+Con la simulación activa, `clients-api` escribe un `WARN` al arrancar y otro por cada fallo inyectado; apagada (por
+defecto), esos identificadores son clientes inexistentes (404 `CLIENT_NOT_FOUND`).
 ## Pruebas
 
 Todo en contenedores, sin herramientas instaladas:

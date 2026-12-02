@@ -3,6 +3,10 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Server } from 'node:http';
 import { AppModule } from './app.module';
 import { configureApp } from './common/configure-app';
+import {
+  FAULT_INVALID_PARAMETER_ID,
+  FAULT_RATE_LIMITED_ID,
+} from './faults/faults';
 import { AppConfig, loadConfig, SERVICE_NAME } from './config';
 import { ServiceJsonLogger } from './logging/service-json-logger';
 
@@ -15,10 +19,14 @@ async function bootstrap(): Promise<void> {
   const config = loadConfig();
   const logger = new ServiceJsonLogger(SERVICE_NAME);
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger,
-  });
+  const app = await NestFactory.create<NestExpressApplication>(
+    AppModule.forRoot(config),
+    {
+      logger,
+    },
+  );
   configureApp(app);
+  warnIfFaultInjectionEnabled(config, logger);
 
   // useProcessExit: Node runs as PID 1 in the container, where a re-raised signal without a handler is ignored.
   app.enableShutdownHooks(undefined, { useProcessExit: true });
@@ -27,6 +35,19 @@ async function bootstrap(): Promise<void> {
   await app.listen(config.port);
   applyServerTimeouts(app.getHttpServer());
   logger.log(`server started on port ${config.port}`, 'Bootstrap');
+}
+
+/** The fault ids make the API fail on purpose: it must be impossible to enable them unnoticed. */
+function warnIfFaultInjectionEnabled(
+  config: AppConfig,
+  logger: ServiceJsonLogger,
+): void {
+  if (config.faultInjectionEnabled) {
+    logger.warn(
+      `FAULT INJECTION ENABLED: client ids ${FAULT_RATE_LIMITED_ID} and ${FAULT_INVALID_PARAMETER_ID} simulate failures. Never enable it in production`,
+      'Bootstrap',
+    );
+  }
 }
 
 function applyServerTimeouts(server: Server): void {
