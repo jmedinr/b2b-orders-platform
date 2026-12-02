@@ -59,10 +59,26 @@ Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈6
 
 - **Clave:** `orderId` (el enunciado la recomienda; se acuerda con el productor). Clave no nula distinta de
   `orderId` → `VALIDATION_ERROR`. Clave nula → se acepta con advertencia y métrica.
-- **Obligatorios:** `eventId`, `eventVersion` (≥ 1, por acuerdo con el dueño del contrato), `orderId`, `market`,
-  `currency`, `clientId`, `items` (1 a 100).
-- **Reglas que JSON Schema no expresa** y valida el consumidor: `productId` único dentro de `items`; clave del
-  mensaje = `orderId` cuando no es nula.
+- **Obligatorios:** `eventId`, `eventVersion`, `orderId`, `market`, `currency`, `clientId`, `items` (1 a 100).
+- **Topes acordados con el dueño del contrato** (2026-12-02):
+
+  | Campo | Regla |
+  |---|---|
+  | `eventVersion` | 1 a 2³¹−1 |
+  | `quantity` | 1 a 1 000 000 |
+  | `unitPrice` | 0 a 10⁹, con 2 decimales como máximo |
+  | `eventId` | Mismo patrón que los demás identificadores |
+  | `channel` | `^[A-Za-z0-9_-]{1,32}$` |
+
+  Son más estrictos que la primera versión del contrato, igual que lo fue hacer obligatorio `eventVersion`. Se
+  publican en el esquema antes de que el consumidor los aplique.
+  Ver [modelo de amenazas](../docs/requirements-and-threat-model.md) (RS-03b, CA-02, CA-17, CA-20, CA-24).
+- **Reglas que JSON Schema no expresa** y valida el consumidor:
+  - `productId` único dentro de `items`;
+  - clave del mensaje = `orderId` cuando no es nula;
+  - `unitPrice` con 2 decimales como máximo **sobre el valor** (`82.000` es válido; `0.004` no): `multipleOf` con
+    flotantes binarios no es fiable entre validadores. `-0.0` se normaliza a 0.
+    La notación exponencial (`3.55e1`) se acepta si el valor cumple los topes.
 - **Semántica de versión:** mismo `eventId` = re-entrega; versión mayor = revisión completa; misma versión con otro
   `eventId` = violación del contrato (DLT `VERSION_CONFLICT`).
 

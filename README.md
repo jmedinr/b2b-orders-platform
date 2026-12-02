@@ -23,6 +23,7 @@ Kafka (orders.created.v1) → order-processor (Java 21 / Spring Boot 3)
 | `docs/adr/` | Architecture Decision Records |
 | `docs/technical-leadership.md` | Plan de conducción para un equipo de 4 personas |
 | `docs/implementation-notes.md` | Diferencias con la propuesta, deuda técnica y riesgos residuales |
+| `docs/requirements-and-threat-model.md` | Requisitos (RF/RNF/RS), casos de uso y de abuso, matriz de amenazas STRIDE y trazabilidad a pruebas |
 | `contracts/` | Contratos: OpenAPI de las APIs internas y JSON Schemas de los eventos |
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
 | `scripts/smoke-test.sh` | Verificación del despliegue completo |

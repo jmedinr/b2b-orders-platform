@@ -5,6 +5,8 @@
 > [`implementation-notes.md`](implementation-notes.md). Decisiones clave: [ADR-001](adr/001-concurrency-model.md),
 > [ADR-002](adr/002-persistence-publication-consistency.md), [ADR-003](adr/003-openapi-generation-and-drift.md).
 > Patrones de arquitectura y de diseño aplicados (y descartados): [Anexo C](#anexo-c--patrones-de-arquitectura-y-de-diseño).
+> Requisitos funcionales y no funcionales, casos de uso y de abuso, requisitos de seguridad y matriz de amenazas
+> STRIDE, con trazabilidad a las pruebas: [`requirements-and-threat-model.md`](requirements-and-threat-model.md).
 
 ---
 
