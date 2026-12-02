@@ -76,7 +76,8 @@ Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈6
 - **Reglas que JSON Schema no expresa** y valida el consumidor:
   - `productId` único dentro de `items`;
   - clave del mensaje = `orderId` cuando no es nula;
-  - `unitPrice` con 2 decimales como máximo: `multipleOf` con flotantes binarios no es fiable entre validadores.
+  - `unitPrice` con 2 decimales como máximo **sobre el valor** (`82.000` es válido; `0.004` no): `multipleOf` con
+    flotantes binarios no es fiable entre validadores. `-0.0` se normaliza a 0.
     La notación exponencial (`3.55e1`) se acepta si el valor cumple los topes.
 - **Semántica de versión:** mismo `eventId` = re-entrega; versión mayor = revisión completa; misma versión con otro
   `eventId` = violación del contrato (DLT `VERSION_CONFLICT`).
