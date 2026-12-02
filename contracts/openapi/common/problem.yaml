@@ -91,8 +91,15 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     ServiceUnavailable:
-      description: Temporarily unavailable. Retryable.
+      description: Temporarily unavailable. Retryable; honour Retry-After when present.
       headers:
+        Retry-After:
+          description: Seconds to wait or an HTTP-date (RFC 9110). Consumers cap the wait at 2 s.
+          schema:
+            oneOf:
+              - type: integer
+                minimum: 0
+              - type: string
         X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
       content:
         application/problem+json:

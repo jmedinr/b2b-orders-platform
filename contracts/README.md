@@ -40,7 +40,8 @@ Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.vali
 | 404 | `CLIENT_NOT_FOUND` | El cliente no existe | Rechazo de negocio → `REJECTED` |
 | 404 | *(otro o sin cuerpo)* | Ruta inexistente, *gateway*, despliegue erróneo | Definitivo → `TECHNICAL_FAILURE` + DLT |
 | 429 | `RATE_LIMITED` | Límite temporal | Reintentable; espera `Retry-After` recortado a 2 s |
-| 500 / 502 / 503 / 504 | `INTERNAL_ERROR` / — / `SERVICE_UNAVAILABLE` / — | Fallo transitorio | Reintentable |
+| 500 / 502 / 504 | `INTERNAL_ERROR` / — / — | Fallo transitorio | Reintentable |
+| 503 | `SERVICE_UNAVAILABLE` | No disponible temporalmente | Reintentable; espera `Retry-After` recortado a 2 s |
 | — | — | Timeout o conexión rechazada | Reintentable |
 | 401 / 403 | — | Autenticación o autorización | Definitivo → `TECHNICAL_FAILURE` + DLT |
 

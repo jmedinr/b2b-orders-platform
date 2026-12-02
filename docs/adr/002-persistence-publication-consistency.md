@@ -60,7 +60,7 @@ E11000 se relee el documento desde el primario:
 
 | Documento vigente | Clasificación | Acción |
 |---|---|---|
-| Ahora cumple el predicado (versión menor, o mismo `eventId` en `TECHNICAL_FAILURE`) | Carrera de inserción | Reintentar la escritura condicional (máx. 3 vueltas) |
+| Ahora cumple el predicado (versión menor, o mismo `eventId` en `TECHNICAL_FAILURE`) | Carrera de inserción | Reintentar la escritura condicional (máx. 3 vueltas; al agotarse, excepción transitoria y re-entrega) |
 | Mismo `eventId`, estado terminal | Duplicado | Si `publication = PENDING`, republicar el payload guardado. Commit. |
 | Misma versión, otro `eventId` | Conflicto del productor | DLT `VERSION_CONFLICT`. Estado intacto. Commit. |
 | Versión mayor | Obsoleto | Log `STALE` + métrica. Commit. |
@@ -73,10 +73,14 @@ La lectura sirve para **clasificar**, nunca para decidir si escribir.
   desde la DLT.
 - Si ya existe un resultado terminal publicado (v1 `APPROVED` o `REJECTED`) y una versión nueva (v2) termina en
   `TECHNICAL_FAILURE`, **no** se reemplaza el documento. Los consumidores solo conocen v1, y borrar su *snapshot*
-  haría divergir la fuente de verdad de lo publicado. En su lugar:
-  - una actualización condicional (`{_id, eventVersion: {$lt: v}}`) guarda `lastTechnicalFailure`;
-  - el mensaje va a la DLT;
-  - un *replay* de v2 sigue cumpliendo `$lt`.
+  haría divergir la fuente de verdad de lo publicado. En su lugar se guarda `lastTechnicalFailure`, el mensaje va a
+  la DLT y un *replay* de v2 sigue cumpliendo `$lt`.
+- La garantía es atómica. La ruta TF tiene **su propio filtro**, que solo puede pisar otro TF; el filtro genérico
+  dejaría a un TF de v2 reemplazar el `APPROVED` de v1:
+  1. `replaceOne({_id, $or:[{eventVersion:{$lt:v}, status:"TECHNICAL_FAILURE"}, {eventVersion:v, eventId:eId, status:"TECHNICAL_FAILURE"}]}, docTF, {upsert:true})`.
+  2. Tras E11000: `updateOne({_id, eventVersion:{$lt:v}, status:{$in:["APPROVED","REJECTED"]}}, {$set:{lastTechnicalFailure}})`.
+  3. Si el paso 2 no encuentra documento, se relee: un TF de versión menor insertado entre medias → reintentar el
+     paso 1 (acotado); en otro caso → obsoleto, conflicto o duplicado.
 
 ### 4. Outbox embebido
 
@@ -90,13 +94,18 @@ se confirman juntos. El `eventId` de salida se genera una sola vez: cualquier re
 2. `kafkaTemplate.send(...).get(15 s)` con productor idempotente, `acks=all` y `delivery.timeout.ms` de 12 s.
 3. Marca **condicional**: `updateOne({ _id, "publication.eventId": outEventId, "publication.status": "PENDING" },
    { $set: { "publication.status": "PUBLISHED", ... } })`. Un proceso lento no puede marcar como publicado un
-   documento que otro ya reemplazó por una versión nueva. Si no hay *match*, no se hace nada: el evento que
-   publicó ya era obsoleto y los consumidores lo descartan por `eventVersion`.
+   documento que otro ya reemplazó por una versión nueva. Si no hay *match*, no se hace nada. Puede pasar por dos
+   motivos, ambos inocuos:
+   - una versión nueva reemplazó el documento: el evento publicado ya era obsoleto y los consumidores lo descartan
+     por `eventVersion`;
+   - un duplicado simultáneo ya lo marcó `PUBLISHED`: hubo una republicación idéntica, que se deduplica por `eventId`.
 4. El listener retorna sin excepción → el contenedor confirma el offset (`AckMode.RECORD`, auto-commit desactivado).
 
 **Manejo de errores en los pasos 1–3:**
 
-- **Errores transitorios** de MongoDB o Kafka (timeouts, red, sin primario, `RetriableException`): excepción y
+- **Errores transitorios** de MongoDB o Kafka (timeouts, red, sin primario, cualquier `RetriableException` de
+  Kafka y el `java.util.concurrent.TimeoutException` de `send().get()`). La causa se desenvuelve antes de clasificar
+  (`ExecutionException` → `KafkaProducerException` → causa real). Ante ellos se lanza una excepción y
   `DefaultErrorHandler` con backoff exponencial (máx. 30 s) **sin límite de intentos**. Hace *seek* y reintenta el
   mismo registro. Se configura así de forma explícita porque, por defecto, al agotar los reintentos el handler
   **salta el registro y confirma su offset**, lo que perdería el pedido.

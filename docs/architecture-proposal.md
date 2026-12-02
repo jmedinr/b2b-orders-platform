@@ -244,7 +244,7 @@ re-entrega del mensaje, porque el offset solo se confirma al final.
 | Presupuesto por pedido (HTTP) | 10 s, como *deadline* duro | Sin él, `Retry-After` o varias olas del semáforo superarían cualquier estimación. Al vencer: transitorio agotado |
 | MongoDB | `connectTimeoutMS` 2 s, `serverSelectionTimeoutMS` 3 s, `timeoutMS` 5 s por operación | Un MongoDB colgado no puede retener el hilo del consumidor |
 | Productor Kafka | `request.timeout.ms` 5 s, `delivery.timeout.ms` 12 s, `send().get(15 s)` | `get` > `delivery.timeout.ms` para recibir el error real del productor y no un timeout propio |
-| `max.poll.records` | 5 | Peor caso por registro ≈ 10 s (HTTP) + 3 × 5 s (MongoDB) + 15 s (Kafka) = 40 s; 5 × 40 s = 200 s, por debajo de `max.poll.interval.ms` = 300 s; evita rebalanceos |
+| `max.poll.records` | 3 | Peor caso por registro ≈ 65 s: 10 s HTTP + 5 s lectura previa + 3 × (5 s escritura + 5 s relectura) por E11000 + 15 s Kafka (resultado o DLT) + 5 s marca `PUBLISHED`. 3 × 65 s = 195 s, por debajo de `max.poll.interval.ms` = 300 s; evita rebalanceos |
 | Backoff del error handler | Exponencial, máx. 30 s entre intentos | Cada espera queda muy por debajo de `max.poll.interval.ms` |
 
 Los reintentos HTTP ocurren **solo dentro del adaptador HTTP**. La re-entrega de Kafka se reserva para fallos de
@@ -313,6 +313,8 @@ igualdad pura sobre `_id`. Por eso, tras E11000:
 1. Se relee el documento vigente desde el primario.
 2. Si **ahora cumple** el predicado (`current.eventVersion < v`, o mismo `eventId` en `TECHNICAL_FAILURE`), se
    reintenta la escritura condicional. Es un bucle acotado a 3 vueltas: cada vuelta implica que otro escritor avanzó.
+   Si se agotan, se lanza una excepción **transitoria**: la re-entrega lo resuelve cuando baje la contención. Este
+   bucle aplica a resultados `APPROVED` o `REJECTED`; un `TECHNICAL_FAILURE` usa su propio filtro (ver más abajo).
 3. Si no lo cumple, se **clasifica** con la tabla siguiente. La lectura sirve para clasificar, nunca para decidir
    si escribir.
 
@@ -331,14 +333,38 @@ Si v1 quedó `APPROVED` o `REJECTED` y publicado, y v2 termina en `TECHNICAL_FAI
 documento. Los consumidores solo conocen el resultado de v1 (los fallos técnicos no se publican, S12); borrar su
 *snapshot* haría divergir la fuente de verdad de lo publicado. En su lugar:
 
-- Una actualización condicional (`{_id, eventVersion: {$lt: v}}`) registra
-  `lastTechnicalFailure: { eventId, eventVersion, reason, failedAt }`.
-- No toca `status`, `eventVersion` ni `publication`.
+- El documento conserva su `status`, `eventVersion` y `publication`.
+- Se registra `lastTechnicalFailure: { eventId, eventVersion, reason, failedAt }`.
 - El mensaje va a la DLT.
 
 Como `eventVersion` sigue en v1, un *replay* de v2 vuelve a cumplir el filtro `$lt` y se procesa con normalidad.
-`TECHNICAL_FAILURE` como `status` solo se persiste cuando el pedido no tiene un resultado terminal previo
-(`APPROVED` o `REJECTED`).
+
+La garantía es atómica: la ruta de `TECHNICAL_FAILURE` **no** usa el filtro genérico (que dejaría a un fallo de v2
+reemplazar un `APPROVED` de v1), sino uno propio que solo puede pisar otro fallo técnico:
+
+```js
+// Paso 1: persistir TF solo si no existe documento o el vigente también es un TF
+replaceOne(
+  { _id: orderId,
+    $or: [ { eventVersion: { $lt: v }, status: "TECHNICAL_FAILURE" },
+           { eventVersion: v, eventId: eId, status: "TECHNICAL_FAILURE" } ] },
+  { _id: orderId, status: "TECHNICAL_FAILURE", ..., publication: { status: "NOT_REQUIRED" } },
+  { upsert: true })
+
+// Paso 2 (tras E11000): anotar el fallo sobre un resultado terminal más viejo, sin reemplazarlo
+updateOne(
+  { _id: orderId, eventVersion: { $lt: v }, status: { $in: ["APPROVED", "REJECTED"] } },
+  { $set: { lastTechnicalFailure: { eventId, eventVersion: v, reason, failedAt } } })
+```
+
+Si el paso 2 no encuentra documento, se relee y se clasifica:
+
+| Documento vigente | Acción |
+|---|---|
+| TF de versión menor (lo insertó otro proceso entre medias) | Reintentar el paso 1 (bucle acotado) |
+| Versión mayor | Obsoleto |
+| Misma versión, otro `eventId` | Conflicto |
+| Mismo `eventId` | Duplicado |
 
 **Lectura previa como optimización.** Antes de llamar a las APIs se lee el documento por `_id`. Si ya revela un
 duplicado, obsoleto o conflicto, se evita trabajo HTTP inútil. Esta lectura puede quedar desactualizada bajo
@@ -361,7 +387,10 @@ complejidad.
     confirma su offset**, lo que perdería el pedido.
   - Solo entran aquí excepciones transitorias enumeradas:
     - de MongoDB: `MongoTimeoutException`, `MongoSocketException`, `MongoNotPrimaryException`, `MongoWriteConcernException`;
-    - de Kafka: `TimeoutException`, `RetriableException`.
+    - de Kafka: cualquier `RetriableException` (incluye la `TimeoutException` de Kafka) y la
+      `java.util.concurrent.TimeoutException` que lanza `send().get(15 s)`.
+  - Antes de clasificar se **desenvuelve la causa** (`ExecutionException` → `KafkaProducerException` → causa real).
+    Sin ese paso, todo fallo de publicación caería en `UNEXPECTED_ERROR`.
   - El backoff por tipo de excepción se implementa con `setBackOffFunction`.
 - Cualquier otra excepción → 3 intentos en total → DLT `UNEXPECTED_ERROR` → commit.
   - Incluye errores permanentes de infraestructura: `RecordTooLargeException`, serialización, autorización, o un
@@ -489,10 +518,10 @@ Ningún cambio incompatible se despliega sin que el consumidor haya aprobado el 
 | Un fallo técnico de v2 borra el resultado publicado de v1 | La fuente de verdad diverge de lo publicado | `lastTechnicalFailure` sin tocar el resultado vigente | Test E2E v1 aprobado → v2 con API caída |
 | Error no transitorio tras persistir `PENDING` | Pedido persistido sin evento | Gauge y alerta obligatorios de `PENDING`; *relay* opcional | Alerta en el entorno |
 | Pérdida de pedido al agotar reintentos de infraestructura | Pedido desaparece | `DefaultErrorHandler` sin límite para infraestructura | Test E2E con MongoDB detenido |
-| Rebalanceo por procesamiento lento | Re-entregas en cascada | Presupuesto por pedido + `max.poll.records=10` | Métrica de rebalanceos y lag |
+| Rebalanceo por procesamiento lento | Re-entregas en cascada | Presupuesto por pedido + `max.poll.records=3` | Métrica de rebalanceos y lag |
 | Precisión decimal | Diferencias contables | `BigDecimal` de extremo a extremo: Jackson `USE_BIG_DECIMAL_FOR_FLOATS`, `Decimal128` en MongoDB (Spring Data guarda `BigDecimal` como texto por defecto) | Tests de redondeo + test de persistencia que verifica el tipo BSON |
 | `quantity` decimal truncada a entero | Pedido calculado con cantidad incorrecta | Leer `quantity` como decimal y exigir parte fraccionaria cero (`24.0` válida, `24.5` inválida), coherente con JSON Schema | Tests con `24.0` y `24.5` |
-| Timeouts de infraestructura ausentes | Un MongoDB o Kafka colgado supera `max.poll.interval.ms` y provoca un rebalanceo | Timeouts explícitos de MongoDB y del productor; `max.poll.records=5` | Revisión de configuración + test con MongoDB detenido |
+| Timeouts de infraestructura ausentes | Un MongoDB o Kafka colgado supera `max.poll.interval.ms` y provoca un rebalanceo | Timeouts explícitos de MongoDB y del productor; `max.poll.records=3` | Revisión de configuración + test con MongoDB detenido |
 | Pinning de virtual threads (`synchronized` en librerías, Java 21) | Pérdida de throughput | Medir con `-Djdk.tracePinnedThreads`; condición de revisión en ADR-001 | Prueba de carga opcional |
 | Avalancha a la DLT durante una caída de una API | Muchos `TECHNICAL_FAILURE`, *replay* manual | Reintentos acotados; propuesta de pausar el consumer ante tasa de error alta | Alerta por tasa de DLT |
 | 404 por error de despliegue interpretado como "no existe" | Rechazos masivos incorrectos | Solo 404 con `code` del contrato es negocio | Test de adaptador con 404 sin cuerpo |

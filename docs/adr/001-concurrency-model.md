@@ -43,8 +43,8 @@ Parámetros asociados (detalle en la propuesta, §5):
   de 10 s por pedido como *deadline* duro.
 - MongoDB: `timeoutMS` de 5 s.
 - Productor Kafka: `send().get(15 s)`.
-- `max.poll.records=5`: el peor caso es ≈ 40 s por registro, unos 200 s por lote, por debajo de los 300 s de
-  `max.poll.interval.ms`.
+- `max.poll.records=3`: el peor caso es ≈ 65 s por registro (HTTP, escrituras con reintento por E11000 y
+  publicación), unos 195 s por lote, por debajo de los 300 s de `max.poll.interval.ms`.
 
 Se descarta `StructuredTaskScope`: en Java 21 es *preview* y exige `--enable-preview`.
 
