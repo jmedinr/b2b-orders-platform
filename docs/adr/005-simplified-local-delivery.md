@@ -93,6 +93,15 @@ repositorio*).
   de las imágenes base, así que las diferencias entre máquinas se limitan a lo que cambie en los repositorios de
   paquetes en el momento del build.
 
+## Actualización: QA end-to-end separado del despliegue
+
+El despliegue (`scripts/deploy.sh`) despliega y comprueba que el entorno está sano: *smoke test* no funcional
+(salud, aislamiento de red, tópicos, MongoDB) y, en production, una compuerta de configuración (la simulación de
+fallos debe estar apagada, T-35; si no, *rollback*). Las pruebas funcionales de las APIs viven en una suite QA
+aparte (`e2e/`, servicio `qa-e2e` bajo `profiles: ["qa"]`) que se ejecuta con `./run.sh e2e [dev|staging]` contra un
+entorno ya levantado. `deploy.sh` nunca la invoca, y `run.sh` se niega a ejecutarla contra production. El CI la
+ejecuta contra staging como un paso propio, tras el despliegue.
+
 ## Condiciones para revisar esta decisión
 
 - Aparece un entorno compartido (nube, Kubernetes) o más de una persona necesita desplegar al mismo entorno:

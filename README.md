@@ -48,8 +48,9 @@ cd b2b-orders-platform
 | `contracts/` | Contratos: OpenAPI de las APIs internas y JSON Schemas de los eventos |
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
 | `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
-| `scripts/smoke-test.sh` | Verificación de un despliegue: salud, una consulta real a `products-api`, estado de la simulación de fallos, aislamiento de red, tópicos y MongoDB |
-| `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático (lo invoca `run.sh`) |
+| `scripts/smoke-test.sh` | Verificación no funcional de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
+| `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático y, en production, la comprobación de que la simulación de fallos está apagada (lo invoca `run.sh`) |
+| `e2e/` | Suite QA *end-to-end* (TypeScript, Jest), separada del despliegue: se ejecuta con `./run.sh e2e` ([QA end-to-end](#qa-end-to-end)) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
 | `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
 | `docker-compose.override.yml` | Solo para desarrollo: publica Kafka y MongoDB en el host |
@@ -77,6 +78,7 @@ puertos publicados solo en `127.0.0.1`.
 ./run.sh up                 # construye, levanta y ejecuta el smoke test
 ./run.sh status             # entornos en marcha
 ./run.sh smoke              # vuelve a verificar (dev por defecto; también staging o production)
+./run.sh e2e                # suite QA end-to-end contra dev (también staging; nunca production)
 docker compose logs -f <servicio>
 ./run.sh down               # detiene (conserva datos)
 ./run.sh down -v            # detiene y borra los volúmenes de Kafka y MongoDB
@@ -215,7 +217,7 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
-| `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza a `false`; el *smoke test* lo comprueba en `products-api`). Con un valor distinto de `true`/`false` el servicio no arranca |
+| `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y comprueba la configuración de los contenedores en marcha; si no, hace *rollback*). En dev y staging, `./run.sh e2e` verifica que el comportamiento coincide con lo configurado. Con un valor distinto de `true`/`false` el servicio no arranca |
 
 ### Probar las APIs
 
@@ -308,7 +310,32 @@ host y funciona igual en cualquier entorno y sistema operativo. Comprueba:
 - los tres tópicos;
 - el primario de MongoDB.
 
-Acepta el nombre del proyecto: `sh scripts/smoke-test.sh b2b-orders-staging`.
+Acepta el nombre del proyecto: `sh scripts/smoke-test.sh b2b-orders-staging`. Es una verificación **no funcional**
+de un despliegue: el comportamiento de las APIs lo cubre la suite QA.
+
+### QA end-to-end
+
+El despliegue despliega; las pruebas funcionales de punta a punta son una suite aparte (`e2e/`: TypeScript estricto,
+Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y nunca desde `deploy.sh`:
+
+```sh
+./run.sh up            # o ./run.sh staging
+./run.sh e2e           # contra dev (por defecto); ./run.sh e2e staging contra staging
+```
+
+- Corre como el servicio `qa-e2e` de Compose, bajo `profiles: ["qa"]` (un `docker compose up` normal nunca lo
+  arranca), en la red `apps` del entorno y con el mismo endurecimiento que el resto de contenedores. **No admite
+  production**: QA no se ejecuta ahí.
+- Hoy cubre `products-api`: `GET /products/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
+  `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `INVALID_PARAMETER`, cabeceras de seguridad y la simulación de fallos. Los
+  cuerpos se validan con `ajv` contra `contracts/openapi` (la imagen incluye una copia del contrato al construirse).
+- `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` del contenedor `products-api` en marcha y se lo pasa a la suite como
+  `FAULT_INJECTION_EXPECTED`: con `true` espera `PRD-FAIL-503` → 503 con `Retry-After`; con `false`, 404
+  `PRODUCT_NOT_FOUND`.
+- Una suite de `clients-api` se añade como `e2e/src/clients-api/*.e2e-spec.ts`; las URL base llegan por
+  `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
+- En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue (`./run.sh e2e staging`), y el job
+  `e2e` revisa tipos y *lint* de la suite.
 
 ## Entornos y despliegue
 
@@ -337,9 +364,12 @@ código commiteado ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<se
   de esa versión, así que un intento fallido no deja una marca vieja.
 - **production** no construye ni prueba: despliega directamente las etiquetas `staging-verified-<versión>`.
   `[ref]` es una rama o un commit (por defecto `HEAD`).
-- **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* o si se
+- **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* (salud,
+  aislamiento de red, tópicos y MongoDB), si en production la simulación de fallos no está apagada (T-35) o si se
   interrumpe con Ctrl+C, se vuelven a desplegar las imágenes anteriores de los cuatro servicios. Los datos (Kafka,
   MongoDB) no se revierten.
+- **El despliegue solo verifica salud e infraestructura** (el *smoke test*), más, en production, la comprobación de
+  configuración de la simulación de fallos. Las pruebas funcionales son la suite QA aparte ([QA end-to-end](#qa-end-to-end)).
 - Con desarrollo, staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
 
 ### Ramas y CI
