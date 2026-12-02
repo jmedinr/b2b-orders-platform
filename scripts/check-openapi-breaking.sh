@@ -3,8 +3,9 @@
 #
 #   1. Canaries: oasdiff must detect the known breaking changes in contracts/canaries/openapi. If an update of the
 #      tool stops detecting them (e.g. loses OpenAPI 3.1 support), this check fails instead of passing silently.
-#   2. Every contracts/openapi/*.yaml is compared with the same file on the base ref (default origin/main).
-#      A specification that does not exist on the base yet is new, so there is nothing to break.
+#   2. Every contracts/openapi/*.yaml is compared with the same file on the base ref (default origin/main; CI
+#      passes the target branch of the pull request). A specification that does not exist on the base yet is new,
+#      so there is nothing to break; one that exists on the base but not here was removed, which fails.
 #
 # oasdiff returns 0 even when it finds breaking changes unless --fail-on is given, hence --fail-on ERR.
 # Usage: sh scripts/check-openapi-breaking.sh [base-ref]
@@ -30,11 +31,17 @@ echo "== Canaries: known breaking changes must be detected"
 oasdiff_breaking "$canaries" base.yaml base.yaml >/dev/null || { echo "FAIL: identical specs reported as breaking"; status=1; }
 for broken in "$canaries"/broken-*.yaml; do
   name="$(basename "$broken")"
-  if oasdiff_breaking "$canaries" base.yaml "$name" >/dev/null; then
+  # Detected = non-zero exit AND a reported breaking-change rule (e.g. "[request-parameter-enum-value-removed]").
+  # A malformed canary also exits non-zero, but reports no rule, so it cannot pass as "detected".
+  if out="$(oasdiff_breaking "$canaries" base.yaml "$name" 2>&1)"; then
     echo "FAIL: $name was not detected as breaking"
     status=1
-  else
+  elif printf '%s\n' "$out" | grep -Eq '\[[a-z0-9-]+\]'; then
     echo "ok: $name detected"
+  else
+    echo "FAIL: $name made oasdiff fail without reporting a breaking change:"
+    printf '%s\n' "$out"
+    status=1
   fi
 done
 
@@ -56,6 +63,15 @@ for spec in contracts/openapi/*.yaml; do
     echo "ok: $spec"
   else
     echo "FAIL: $spec has breaking changes against ${BASE_REF}; version the API (/v2, expand and contract)"
+    status=1
+  fi
+done
+# Removing a whole specification is the biggest breaking change of all.
+for spec in "$work"/base/contracts/openapi/*.yaml; do
+  [ -e "$spec" ] || continue
+  name="contracts/openapi/$(basename "$spec")"
+  if [ ! -f "$name" ]; then
+    echo "FAIL: $name exists on ${BASE_REF} but was removed"
     status=1
   fi
 done

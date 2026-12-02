@@ -138,19 +138,17 @@ paths:
               - CO
               - PE
             type: string
-        - description: Propagated correlation identifier. order-processor sends the incoming eventId.
+        - description: Propagated correlation identifier. order-processor sends the incoming eventId. Values that are not 1-128 safe characters are replaced by a generated one.
           in: header
           name: X-Correlation-Id
           schema:
-            description: Propagated correlation identifier. order-processor sends the incoming eventId.
-            maxLength: 128
+            description: Propagated correlation identifier. order-processor sends the incoming eventId. Values that are not 1-128 safe characters are replaced by a generated one.
             type: string
-        - description: Order being processed, for log correlation only. Has no effect on the response.
+        - description: Order being processed, for log correlation only. Has no effect on the response; values that are not 1-64 safe characters are ignored.
           in: header
           name: X-Order-Id
           schema:
-            description: Order being processed, for log correlation only. Has no effect on the response.
-            maxLength: 64
+            description: Order being processed, for log correlation only. Has no effect on the response; values that are not 1-64 safe characters are ignored.
             type: string
       responses:
         "200":

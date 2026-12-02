@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
 )
 
 // Fault injection (RF-27): special product ids that simulate the failures order-processor must classify, so
@@ -19,26 +22,20 @@ const (
 	productsPrefix   = "/products/"
 	slowFaultDelay   = 3 * time.Second // > 1.5 s read timeout of order-processor, < 10 s server write timeout
 	retryAfterSecond = "1"
+
+	unknownTaxCategory = "LUXURY" // deliberately outside the contract enum
 )
-
-// Option configures the router.
-type Option func(*routerOptions)
-
-type routerOptions struct {
-	faultInjection bool
-}
-
-// WithFaultInjection enables the fault ids (RF-27).
-func WithFaultInjection() Option {
-	return func(o *routerOptions) { o.faultInjection = true }
-}
 
 // withFaults answers the fault ids before routing; every other request goes through untouched.
 func withFaults(logger *slog.Logger, delay time.Duration, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, isProduct := strings.CutPrefix(r.URL.Path, productsPrefix)
+		if r.Method != http.MethodGet || !isProduct {
+			next.ServeHTTP(w, r)
+			return
+		}
 		fault := faultFor(id, delay)
-		if r.Method != http.MethodGet || !isProduct || fault == nil {
+		if fault == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -59,7 +56,7 @@ func faultFor(id string, delay time.Duration) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-time.After(delay):
-				writeFakeProduct(w, FaultSlow, "STANDARD")
+				writeFakeProduct(w, FaultSlow, string(product.TaxStandard))
 			case <-r.Context().Done(): // the client gave up: nothing left to answer
 			}
 		}
@@ -69,7 +66,7 @@ func faultFor(id string, delay time.Duration) http.HandlerFunc {
 		}
 	case FaultUnknownEnum:
 		return func(w http.ResponseWriter, _ *http.Request) {
-			writeFakeProduct(w, FaultUnknownEnum, "LUXURY")
+			writeFakeProduct(w, FaultUnknownEnum, unknownTaxCategory)
 		}
 	default:
 		return nil
@@ -79,6 +76,11 @@ func faultFor(id string, delay time.Duration) http.HandlerFunc {
 // writeFakeProduct answers like the real operation, with a fixed body (taxCategory may be outside the contract).
 func writeFakeProduct(w http.ResponseWriter, id, taxCategory string) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"productId":"` + id + `","name":"Fault injection","sku":"FAULT-` + id +
-		`","status":"ACTIVE","taxCategory":"` + taxCategory + `"}` + "\n"))
+	_ = json.NewEncoder(w).Encode(Product{
+		ProductID:   id,
+		Name:        "Fault injection",
+		SKU:         "FAULT-" + id,
+		Status:      string(product.StatusActive),
+		TaxCategory: taxCategory,
+	}) // the status is already sent; nothing useful to do on a write error
 }

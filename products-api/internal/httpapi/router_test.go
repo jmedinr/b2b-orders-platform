@@ -153,20 +153,21 @@ func TestBusinessNotFound(t *testing.T) {
 
 func TestInvalidParametersAre400(t *testing.T) {
 	tests := []struct {
-		name   string
-		target string
+		name     string
+		target   string
+		rejected string // the client value that must not be echoed in detail ("" when there is none)
 	}{
-		{"missing market", "/products/PRD-001"},
-		{"unsupported market", "/products/PRD-001?market=US"},
-		{"market is case-sensitive", "/products/PRD-001?market=mx"},
-		{"id with forbidden characters", "/products/PRD.001?market=MX"},
-		{"id too long", "/products/" + strings.Repeat("A", 65) + "?market=MX"},
+		{"missing market", "/products/PRD-001", ""},
+		{"unsupported market", "/products/PRD-001?market=US", "US"},
+		{"market is case-sensitive", "/products/PRD-001?market=mx", "mx"},
+		{"id with forbidden characters", "/products/PRD.001?market=MX", "PRD.001"},
+		{"id too long", "/products/" + strings.Repeat("A", 65) + "?market=MX", strings.Repeat("A", 65)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := assertProblem(t, get(t, seededRouter(), tt.target), http.StatusBadRequest, CodeInvalidParameter)
-			if strings.Contains(body["detail"].(string), "US") {
-				t.Fatalf("detail must not echo the rejected value: %v", body["detail"])
+			if tt.rejected != "" && strings.Contains(body["detail"].(string), tt.rejected) {
+				t.Fatalf("detail must not echo the rejected value %q: %v", tt.rejected, body["detail"])
 			}
 		})
 	}

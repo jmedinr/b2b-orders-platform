@@ -17,6 +17,7 @@ const (
 
 // Accepted correlation and order ids: a safe charset and the lengths of the contract. Anything else is not
 // trusted (it would end up in logs): the correlation id is replaced by a generated one and the order id dropped.
+// These headers never cause an error response: the operation documents them but does not validate them.
 var (
 	correlationIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	orderIDPattern       = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
@@ -45,22 +46,50 @@ func withCorrelation(next http.Handler) http.Handler {
 	})
 }
 
-// statusRecorder captures the status code for the access log.
+// withSecurityHeaders sets the defensive headers on every response (RS-08). The API serves JSON only, so the
+// content policy denies everything; no HSTS because the service speaks plain HTTP inside the platform network.
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// statusRecorder captures the status code for the access log. statusNotSent marks a request that ended without
+// a response (e.g. the client gave up), so the log never reports a status that was not sent.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
 }
 
+const statusNotSent = 0
+
 func (s *statusRecorder) WriteHeader(code int) {
-	s.status = code
+	if s.status == statusNotSent {
+		s.status = code
+	}
 	s.ResponseWriter.WriteHeader(code)
 }
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == statusNotSent {
+		s.status = http.StatusOK // implicit 200, as net/http does
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // withAccessLog writes one structured line per request. It never logs bodies or query values.
 func withAccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 
 		attrs := []slog.Attr{

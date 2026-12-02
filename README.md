@@ -48,7 +48,7 @@ cd b2b-orders-platform
 | `contracts/` | Contratos: OpenAPI de las APIs internas y JSON Schemas de los eventos |
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
 | `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
-| `scripts/smoke-test.sh` | Verificación de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
+| `scripts/smoke-test.sh` | Verificación de un despliegue: salud, una consulta real a `products-api`, estado de la simulación de fallos, aislamiento de red, tópicos y MongoDB |
 | `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático (lo invoca `run.sh`) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
 | `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
@@ -215,7 +215,7 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
-| `products-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up` |
+| `products-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y el *smoke test* lo comprueba) |
 
 ### Probar las APIs
 
@@ -261,8 +261,9 @@ Con las herramientas de cada lenguaje instaladas:
 # products-api (Go)
 cd products-api && go vet ./... && go test ./...
 # con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux). Se monta la raíz del
-# repositorio porque las pruebas comparan con contracts/ (desde la raíz):
-docker run --rm -v "$PWD:/src:ro" -w /src/products-api golang:1.27.4 go test -race ./...
+# repositorio porque las pruebas comparan con contracts/ (desde la raíz; en Git Bash, MSYS_NO_PATHCONV=1 evita que
+# reescriba las rutas del contenedor):
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/src:ro" -w /src/products-api golang:1.27.4 go test -race ./...
 
 # clients-api (NestJS)
 cd clients-api && npm ci

@@ -29,7 +29,8 @@ components:
             Stable machine-readable error code. Consumers branch on `code`, never on `title` or `detail`.
             Business 404s are only recognised when `code` is one of the documented not-found codes.
             Known codes: INVALID_PARAMETER, PRODUCT_NOT_FOUND, PRODUCT_NOT_AVAILABLE_IN_MARKET,
-            CLIENT_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE (see contracts/README.md).
+            CLIENT_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE, REQUEST_REJECTED
+            (see contracts/README.md).
           examples: [PRODUCT_NOT_FOUND]
         correlationId:
           type: string

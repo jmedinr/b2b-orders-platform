@@ -12,7 +12,7 @@ const specHeader = "# GENERATED from the products-api code (Huma types) by `./ru
 // SpecYAML returns the OpenAPI specification generated from the code, as committed in
 // contracts/openapi/products-api.yaml.
 func SpecYAML() ([]byte, error) {
-	body, err := NewAPI(nil).OpenAPI().YAML()
+	body, err := NewAPI().OpenAPI().YAML()
 	if err != nil {
 		return nil, fmt.Errorf("render OpenAPI: %w", err)
 	}

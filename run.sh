@@ -86,8 +86,11 @@ cmd_test() {
 cmd_openapi() {
   local root out; root="$(host_dir .)"
   out="contracts/openapi/products-api.yaml"
-  docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
-    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi > "${out}.tmp"
+  if ! docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi > "${out}.tmp"; then
+    rm -f "${out}.tmp"   # never leave a partial file that could be committed by mistake
+    die "OpenAPI export of products-api failed"
+  fi
   mv "${out}.tmp" "$out"
   echo "== Exported ${out}. Review it with: git diff contracts/openapi"
 }

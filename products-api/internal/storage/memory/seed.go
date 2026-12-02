@@ -5,8 +5,9 @@ import "github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
 type markets = map[product.Market]product.TaxCategory
 
 // Seed returns the seed catalogue: 12 products over the 3 markets. The same ids are used by the event examples
-// and the end-to-end tests (docs/technical-leadership.md). PRD-001 and PRD-008 are STANDARD in MX on purpose
-// (assumption S16): with them, the sample order of the challenge produces exactly its sample totals.
+// (contracts/examples) and the end-to-end tests. PRD-001 and PRD-008 are STANDARD in MX on purpose (assumption
+// S16 in docs/architecture-proposal.md): with them, the sample order of the challenge produces exactly its sample
+// totals.
 //
 // It covers every case a consumer must handle: each tax category, a discontinued product, products sold in a
 // single market and a category that changes between markets.

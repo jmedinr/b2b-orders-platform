@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ const (
 	CodeRateLimited                 Code = "RATE_LIMITED"
 	CodeInternalError               Code = "INTERNAL_ERROR"
 	CodeServiceUnavailable          Code = "SERVICE_UNAVAILABLE"
+	// CodeRequestRejected covers any other 4xx Huma may raise (none today on this GET-only API): the original
+	// status is kept, so it can never be mistaken for a 400 or a business 404.
+	CodeRequestRejected Code = "REQUEST_REJECTED"
 )
 
 // problemKind is what never changes between occurrences of a code: its status and title.
@@ -42,6 +46,7 @@ var problemKinds = map[Code]problemKind{
 	CodeRateLimited:                 {http.StatusTooManyRequests, "Too many requests"},
 	CodeInternalError:               {http.StatusInternalServerError, "Internal error"},
 	CodeServiceUnavailable:          {http.StatusServiceUnavailable, "Service unavailable"},
+	CodeRequestRejected:             {http.StatusBadRequest, "Request rejected"}, // status replaced per occurrence
 }
 
 // Generic details for server-side errors: the real cause is logged, never sent to the client.
@@ -112,6 +117,8 @@ func (p *Problem) ContentType(string) string { return problemContentType }
 // errors never echo their cause.
 func fromHumaError(status int, msg string, errs ...error) huma.StatusError {
 	switch {
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
+		return newProblem(CodeInvalidParameter, validationDetail(msg, errs))
 	case status == http.StatusTooManyRequests:
 		return newProblem(CodeRateLimited, msg)
 	case status == http.StatusServiceUnavailable:
@@ -119,7 +126,10 @@ func fromHumaError(status int, msg string, errs ...error) huma.StatusError {
 	case status >= http.StatusInternalServerError:
 		return newProblem(CodeInternalError, detailInternal)
 	default:
-		return newProblem(CodeInvalidParameter, validationDetail(msg, errs))
+		p := newProblem(CodeRequestRejected, msg)
+		p.Status = status
+		p.Title = http.StatusText(status)
+		return p
 	}
 }
 
@@ -131,7 +141,8 @@ func validationDetail(msg string, errs []error) string {
 		if err == nil {
 			continue
 		}
-		if d, ok := err.(huma.ErrorDetailer); ok {
+		var d huma.ErrorDetailer
+		if errors.As(err, &d) {
 			detail := d.ErrorDetail()
 			parts = append(parts, detail.Location+": "+detail.Message)
 			continue
@@ -154,7 +165,7 @@ func init() {
 func enrichProblems(ctx huma.Context, _ string, v any) (any, error) {
 	if p, ok := v.(*Problem); ok {
 		u := ctx.URL()
-		completeProblem(ctx.Context(), p, u.Path)
+		completeProblem(ctx.Context(), p, u.EscapedPath())
 	}
 	return v, nil
 }
@@ -164,7 +175,7 @@ func completeProblem(ctx context.Context, p *Problem, path string) {
 		p.CorrelationID = CorrelationID(ctx)
 	}
 	if p.Instance == "" {
-		p.Instance = path
+		p.Instance = path // escaped form: decoded client input (e.g. %3C, %0A) is never echoed back
 	}
 	if p.Timestamp == "" {
 		p.Timestamp = time.Now().UTC().Format(time.RFC3339)
@@ -173,7 +184,7 @@ func completeProblem(ctx context.Context, p *Problem, path string) {
 
 // writeProblem writes a problem outside Huma (recover middleware, fault injection on raw net/http).
 func writeProblem(w http.ResponseWriter, r *http.Request, p *Problem) {
-	completeProblem(r.Context(), p, r.URL.Path)
+	completeProblem(r.Context(), p, r.URL.EscapedPath())
 	for name, values := range p.headers {
 		for _, v := range values {
 			w.Header().Add(name, v)

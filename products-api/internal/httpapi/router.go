@@ -21,6 +21,9 @@ const (
 	HealthPath = "/health"
 	// OpenAPIPath serves the generated specification as /openapi.json and /openapi.yaml.
 	OpenAPIPath = "/openapi"
+
+	// serverURL is the address inside the container, as in the agreed contract (dev publishes it on 28081).
+	serverURL = "http://localhost:8081"
 )
 
 const apiDescription = `Product catalogue per market. Owner: products-api team.
@@ -31,6 +34,18 @@ Compatibility: additive, optional fields keep v1. Incompatible changes ship as /
 (expand and contract). Consumers must ignore unknown fields.
 `
 
+// Option configures the router.
+type Option func(*routerOptions)
+
+type routerOptions struct {
+	faultInjection bool
+}
+
+// WithFaultInjection enables the fault ids (RF-27).
+func WithFaultInjection() Option {
+	return func(o *routerOptions) { o.faultInjection = true }
+}
+
 // NewRouter wires every route of the service and its middleware.
 func NewRouter(logger *slog.Logger, products ProductGetter, opts ...Option) http.Handler {
 	var options routerOptions
@@ -38,31 +53,36 @@ func NewRouter(logger *slog.Logger, products ProductGetter, opts ...Option) http
 		opt(&options)
 	}
 	mux := http.NewServeMux()
-	api := humago.New(mux, newConfig())
-	registerHealth(api)
-	registerProducts(api, products, logger)
+	buildAPI(mux, products, logger)
 
 	var handler http.Handler = mux
 	if options.faultInjection {
 		handler = withFaults(logger, slowFaultDelay, handler)
 	}
-	// Correlation first, so every log line and problem carries it; recover innermost, so the access log
-	// records a recovered panic as the 500 it became.
-	return withCorrelation(withAccessLog(logger, withRecover(logger, handler)))
+	// Security headers and correlation first, so every response, log line and problem carries them; recover
+	// innermost, so the access log records a recovered panic as the 500 it became.
+	return withSecurityHeaders(withCorrelation(withAccessLog(logger, withRecover(logger, handler))))
 }
 
-// NewAPI builds the API without serving it: used to export the specification (ADR-003).
-func NewAPI(products ProductGetter) huma.API {
-	api := humago.New(http.NewServeMux(), newConfig())
+// NewAPI builds the API without serving it: used to export the specification (ADR-003). It is never served,
+// so it needs no product source; its routes are NewRouter's because both use buildAPI.
+func NewAPI() huma.API {
+	return buildAPI(http.NewServeMux(), nil, slog.New(slog.DiscardHandler))
+}
+
+// buildAPI is the single place where operations are registered, so the served and the exported specifications
+// cannot diverge.
+func buildAPI(mux *http.ServeMux, products ProductGetter, logger *slog.Logger) huma.API {
+	api := humago.New(mux, newConfig())
 	registerHealth(api)
-	registerProducts(api, products, slog.New(slog.DiscardHandler))
+	registerProducts(api, products, logger)
 	return api
 }
 
 func newConfig() huma.Config {
 	config := huma.DefaultConfig(apiTitle, apiVersion)
 	config.Info.Description = apiDescription
-	config.Servers = []*huma.Server{{URL: "http://localhost:8081"}}
+	config.Servers = []*huma.Server{{URL: serverURL}}
 	// No authentication between internal services in the local environment (assumption S14). Production:
 	// mTLS / service mesh identity. Declared explicitly so it is a decision, not an omission.
 	config.Security = []map[string][]string{}

@@ -65,7 +65,7 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
    - El pipeline **falla si la especificación commiteada difiere** de la que genera el código. En Go lo comprueba
      una prueba del propio servicio (`TestCommittedSpecMatchesTheCode`), así que la deriva también se detecta con
      `./run.sh test` antes de abrir el PR.
-   - `oasdiff breaking` contra `main` bloquea los cambios incompatibles no versionados. **Por defecto `oasdiff`
+   - `oasdiff breaking` contra la rama destino del PR (`release` o `main`; `scripts/check-openapi-breaking.sh`) bloquea los cambios incompatibles no versionados. **Por defecto `oasdiff`
      devuelve código 0 aunque encuentre cambios incompatibles**, así que el comando exacto es:
      ```sh
      # Se extrae todo contracts/openapi de main conservando la estructura, para que resuelvan
