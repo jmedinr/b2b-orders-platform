@@ -12,9 +12,9 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
   - **Obl.** = obligatorio para entregar la prueba técnica.
   - **Opc.** = opcional del enunciado (PDF §18).
   - **Prod.** = exigible solo antes de un despliegue productivo; en local se acepta con motivo.
-  - **Obl. (CD)** = obligatorio porque el equipo decidió tener CI/CD con despliegue local automático
-    (2026-12-02). El enunciado no exige CD; quien prescinda del runner propio puede tratar estas filas como no
-    aplicables.
+  - **Obl. (CD)** = obligatorio porque el equipo decidió tener CI en GitHub y una entrega local reproducible
+    (staging → production con `run.sh`, [ADR-005](adr/005-simplified-local-delivery.md)). El enunciado no exige
+    CD. Las filas que solo aplicaban al runner propio del diseño anterior (ADR-004) quedan como ⚪ *retirado*.
 - **Fase** (alineadas con la propuesta §12):
   - 0 = diseño y contratos;
   - 0.5 = esqueleto desplegable (*walking skeleton*, ver [notas](implementation-notes.md));
@@ -45,7 +45,8 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 | Consumidores aguas abajo | Sistemas externos | Leen `orders.processed.v1` |
 | Operador / soporte | Persona | Diagnostica, hace *replay* desde la DLT, opera Kafka |
 | Desarrollador | Persona | Cambia código, contratos y workflows; hace push de ramas |
-| GitHub Actions y runner propio | Sistema | Construye, prueba y despliega en el Docker local |
+| GitHub Actions (runners alojados) | Sistema | Construye, prueba y escanea cada PR; no despliega ni usa secretos |
+| `run.sh` | Sistema | Construye y despliega staging y production en el Docker local de quien lo ejecuta |
 
 | Activo | Por qué importa |
 |---|---|
@@ -108,7 +109,7 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 | RNF-09 | Compatibilidad | Sin cambios incompatibles no versionados; OpenAPI generada = commiteada | Obl. | 1 / CI | Job `contracts`: `oasdiff breaking --fail-on ERR` + canarios; `git diff --exit-code contracts/openapi` | 🟡 |
 | RNF-10 | Operabilidad | Despliegue de un comando; *smoke test*; apagado con drenaje acotado y salida 0 | Obl. | 0.5 | ✅ `docker compose up --wait` + `scripts/smoke-test.sh`. 🟡 código de salida verificado de forma automática (hoy, solo manual) | 🟡 |
 | RNF-11 | Portabilidad | Todo corre en contenedores y el build funciona en Linux (CI) y en Windows (desarrollo) | Obl. | 0.5 / CI | Verificado a mano en Windows (2026-12-02); 🟡 build en CI Linux | 🟡 |
-| RNF-12 | Calidad | Tests, lint y typecheck en verde en cada PR; revisión de código y de seguridad antes de integrar | Obl. | CI | Checks de `ci.yml` en cada PR hacia `release` y re-ejecutados antes de cada despliegue a staging (sin *ruleset* en Free, ADR-004) | 🟡 |
+| RNF-12 | Calidad | Tests, lint y typecheck en verde en cada PR; revisión de código y de seguridad antes de integrar | Obl. | CI | Checks de `ci.yml` en cada PR hacia `release` y `main` (sin *ruleset* mientras el repositorio sea privado en Free; se activa al publicarlo, ADR-005) | 🟡 |
 
 ---
 
@@ -126,7 +127,7 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 | CU-08 Consultar producto | `order-processor` → `products-api` | `GET /products/{id}?market=` | 200, 404 con `code` de negocio, 400 o 5xx según el contrato | RF-24 | Handler test |
 | CU-09 Consultar cliente | `order-processor` → `clients-api` | `GET /clients/{id}` | 200, 404 `CLIENT_NOT_FOUND`, 400 o 5xx según el contrato | RF-25 | Supertest |
 | CU-10 Diagnosticar pedido "perdido" | Operador | Runbook del Anexo B: Kafka → lag → DLT → MongoDB → logs | Causa identificada con evidencia | RNF-06 | Ensayo del runbook (F4) |
-| CU-11 Desplegar y revertir | Desarrollador / CI | Merge a `release` → CI → imágenes en GHCR → staging por *digest* + *smoke test* → `verified-tree`; merge a `main` → production con esos *digests*; si algo falla, vuelve a las imágenes anteriores | Versión sana desplegada y auditada | RNF-10, 12, RS-18h, 18j | E2E del pipeline con *smoke test* fallido |
+| CU-11 Desplegar y revertir | Desarrollador / evaluador | PR con CI en verde → merge a `release` → `./run.sh staging` (imágenes `b2b-orders/<servicio>:<commit>` + *smoke test* → `staging-verified-<commit>`) → `./run.sh production <commit>` con esas mismas imágenes; si algo falla, vuelve a las imágenes anteriores | Versión sana desplegada y auditada | RNF-10, 12, RS-18h, 18j | Despliegue con imagen rota → *rollback*; production de un commit sin marca → rechazo |
 
 ---
 
@@ -149,7 +150,7 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 | CA-13 | Dependencia lenta | Retener al worker con respuestas lentas | RS-04, RS-14, semáforo por pedido | WireMock con retrasos | Obl. | 🟡 F3 |
 | CA-14 | Atacante de cadena de suministro | Imagen base, paquete o distribución alterados | RS-11 | Jobs de CI (RS-11) | Obl. | 🟡 CI |
 | CA-15 | Desarrollador descuidado | Commitear un secreto o meter un `.env` en una imagen | RS-05 | Job `gitleaks` | Obl. | 🟡 CI |
-| CA-16 | Cualquier usuario con escritura en el repo | Push de **cualquier rama** con un workflow `runs-on: self-hosted` para ejecutar código con el socket de Docker (root en el host); envenenar la caché de imágenes del daemon compartido | RS-18a–j | *Hook* del runner (preventivo) y `check-workflow-runners.sh` (detectivo) | Obl. (CD) | 🟡 CI |
+| CA-16 | Cualquier usuario con escritura en el repo, o autor de un PR | Workflow con `runs-on: self-hosted` o un workflow reutilizable externo para ejecutar código fuera de los runners de GitHub; `pull_request_target` o inyección de scripts para robar el `GITHUB_TOKEN` | RS-18a, f, g | No existe runner propio (ADR-005); `check-workflow-runners.sh`, `zizmor` y `actionlint` en CI | Obl. (CD) | ✅ CI |
 | CA-17 | Productor | Inflar `eventVersion` (2³¹−1 o más) para bloquear el pedido: toda revisión legítima queda `STALE`; desbordamiento al mapear a `int` | RS-03b (`eventVersion ≤ 2³¹−1`, tipo `long`) + alerta por salto de versión | Unitaria en los límites; E2E v = 2³¹−1 seguido de v2 | Obl. | 🟡 F2 |
 | CA-18 | Productor u operador | *Replay* de un TF con *payload* modificado y la misma identidad (`eventId`, `eventVersion`) | T-28: hash del *payload* en el documento TF; si difiere → `VERSION_CONFLICT` | E2E de *replay* alterado | Obl. | 🟡 F3/4 |
 | CA-19 | Productor | Aprovechar cambios de segmento, estado o régimen entre versiones, o provocar un TF para re-evaluar más tarde | Política S9: se evalúa con los datos vigentes al procesar; el *snapshot* guarda segmento, régimen, estados y `evaluatedAt` | E2E: v1 `WHOLESALE` → cambio a `RETAIL` → v2 sin descuento con *snapshot* coherente | Obl. | 🟡 F4 |
@@ -185,16 +186,16 @@ Basados en OWASP ASVS 5.0, OWASP API Security Top 10 (2023) y OWASP Top 10 CI/CD
 | RS-15 | **Autenticación y cifrado entre componentes**: SASL_SSL o mTLS con ACL por tópico y por *consumer group* en Kafka; MongoDB con usuarios de mínimo privilegio y TLS; identidad de servicio entre APIs | ASVS V12, V13 · API2:2023 · CWE-306 | — | Prod. | — | ⚪ fuera del alcance local (documentado) |
 | RS-16 | **Minimización de datos**: contratos sin identificación fiscal, contactos ni costos; *snapshot* mínimo del cliente, sin nombre | ASVS V14 · API3:2023 | Regla Spectral que rechaza propiedades `taxId`, `email`, `phone`, `cost` en respuestas y eventos, y `name` del cliente en los eventos y en el documento persistido (los productos sí pueden llevar nombre) | Obl. | 1 / CI | 🟡 |
 | RS-17 | **Controles de seguridad en CI**: SAST (Semgrep o CodeQL), SCA (RS-11), secretos (RS-05), análisis de workflows (RS-18) y, cuando existan endpoints de negocio, DAST con OWASP ZAP | OWASP SAMM | Jobs obligatorios en el ruleset de `main` | Obl. (SAST, SCA, secretos) / Opc. (DAST) | CI | 🟡 |
-| RS-18a | **El runner propio solo despliega**: build, tests y escaneos en runners alojados por GitHub; el runner propio solo ejecuta el job `deploy` de `deploy.yml` desde `release` o `main`. **Control preventivo:** *hook* de inicio de job en la imagen del runner, construida desde `origin/main`. **Control detectivo:** `scripts/check-workflow-runners.sh` en CI | CICD-SEC-4 | Matriz de entornos del *hook*; rama señuelo en el primer despliegue real; `check-workflow-runners.sh` con variantes maliciosas | Obl. (CD) | CI | 🟡 *hook* del runner probado con una matriz de entornos simulados (acepta `release` y `main`; rechaza rama, workflow, evento, job y repositorio ajenos); pendiente: rama señuelo en GitHub que intente sobrescribir `GITHUB_WORKFLOW_REF`/`GITHUB_JOB` con `env:` y debe ser rechazada. Chequeo detectivo `check-workflow-runners.sh` probado con 4 variantes |
-| RS-18b | **`main` protegida** (ruleset): PR obligatorio, checks requeridos, sin push directo ni *force-push*; CODEOWNERS en `.github/**`, `contracts/**`, `docker-compose.yml` y `Dockerfile` | CICD-SEC-1 | Configuración del ruleset + push directo rechazado | Obl. (CD) | CI | ⚪ no disponible en Free con repo privado; compensaciones en ADR-004 §5 |
-| RS-18c | **Supuesto documentado: un único colaborador con escritura.** Si entra otro: mover el repo a una organización y usar un *runner group* (solo existen en organizaciones) limitado a `deploy.yml@refs/heads/main`, o un agente de despliegue disparado por *webhook* firmado | CICD-SEC-5 | Lista de colaboradores revisada por fase | Obl. (CD) | CI | ✅ supuesto documentado (ADR-004, CODEOWNERS) |
-| RS-18d | **Runner efímero**: `--ephemeral` (contenedor nuevo por job), sin `network_mode: host`, usuario no root en el contenedor, credenciales del runner no persistentes; el token de registro (vida corta) nunca va al repositorio | CICD-SEC-7 | `docker inspect` del runner; dos jobs seguidos no comparten workspace | Obl. (CD) | CI | 🟡 implementado (JIT de un solo uso con etiquetas explícitas, `docker run --rm`, sin `sudo`, límites de memoria y procesos, registro eliminado al terminar); la configuración JIT es visible en los argumentos del contenedor mientras vive; pendiente del primer job real |
-| RS-18e | **Socket de Docker**: montar el socket del host equivale a root. Se documenta como riesgo aceptado en local (ADR del CI/CD) o se usa un daemon dedicado (DinD o *rootless*). Un *socket proxy* sin autorización **no** cuenta como mitigación | CICD-SEC-7 | ADR-004 | Obl. (CD) | CI | ✅ ADR-004 (socket del host, riesgo aceptado T-34) |
-| RS-18f | **Mínimo privilegio del `GITHUB_TOKEN`**: `permissions: {}` por defecto y permisos mínimos por job; permisos del repositorio en *read*; `checkout` con `persist-credentials: false` | CICD-SEC-5 | `zizmor` (`excessive-permissions`) | Obl. (CD) | CI | ✅ `zizmor` sin hallazgos en local / 🟡 primera ejecución en CI |
-| RS-18g | **Acciones seguras**: acciones de terceros fijadas por SHA completo (Dependabot `github-actions`); sin `pull_request_target`; ningún `${{ github.event.* }}` dentro de `run:` (pasar por `env:`) | CICD-SEC-3, 4 | `zizmor` (`unpinned-uses`, `template-injection`, `dangerous-triggers`) | Obl. (CD) | CI | ✅ acciones fijadas por SHA, `zizmor` y `actionlint` sin hallazgos en local / 🟡 primera ejecución en CI |
-| RS-18h | **Integridad del artefacto**: la imagen se construye en CI (runners de GitHub) y se publica en GHCR; el despliegue usa el `@sha256` devuelto por la misma ejecución (nunca `build:` ni etiquetas mutables en el runner); `main` no construye: promueve los *digests* del mismo árbol de código probado en `release`. Las atestaciones de procedencia no existen en repos privados con Free (ADR-004 §2) | CICD-SEC-9 | Un árbol de código sin imágenes de `release` hace fallar el despliegue de `main` | Obl. (CD) | CI | 🟡 implementado y adaptado al plan: staging por *digest* de la misma ejecución, production solo `verified-tree-<hash>` (marcado tras el *smoke test*), *digests* validados por regex; etiquetas mutables para quien tiene escritura (RS-18c); atestación ⚪ no disponible en Free |
-| RS-18i | **Secretos de despliegue** como *environment secrets* (o, si el plan no ofrece *environments* en repos privados, secretos de repositorio usados solo por el job `deploy`, junto con el supuesto de RS-18c); nunca en `.env` del runner ni en `environment:` del compose; sin depuración de pasos | CICD-SEC-6 | gitleaks; `docker inspect` sin secretos en `Env` | Obl. (CD) | CI | ✅ el despliegue no usa secretos propios: solo el `GITHUB_TOKEN` efímero con `packages: read` |
-| RS-18j | **Despliegue seguro y reversible**: `concurrency` sin cancelación, `timeout-minutes`; *rollback* al *digest* anterior si falla el *smoke test*; registro de quién, qué commit y qué *digest* | CICD-SEC-1, 10 · CWE-778 | E2E del pipeline con *smoke test* fallido → *rollback* | Obl. (CD) | CI | ✅ *rollback* verificado con una imagen rota en staging (local) / 🟡 primera ejecución en CI |
+| RS-18a | **El runner propio solo despliega**: build, tests y escaneos en runners alojados por GitHub; el runner propio solo ejecuta el job `deploy` de `deploy.yml` desde `release` o `main`. **Control preventivo:** *hook* de inicio de job en la imagen del runner, construida desde `origin/main`. **Control detectivo:** `scripts/check-workflow-runners.sh` en CI | CICD-SEC-4 | Matriz de entornos del *hook*; rama señuelo en el primer despliegue real; `check-workflow-runners.sh` con variantes maliciosas | Obl. (CD) | CI | ⚪ retirado (ADR-005): no hay runner propio. Se conserva `check-workflow-runners.sh` en CI, ahora exigiendo runners de GitHub en **todos** los workflows, para que no vuelva a aparecer uno sin un ADR |
+| RS-18b | **`main` protegida** (ruleset): PR obligatorio, checks requeridos, sin push directo ni *force-push*; CODEOWNERS en `.github/**`, `contracts/**`, `docker-compose.yml` y `Dockerfile` | CICD-SEC-1 | Configuración del ruleset + push directo rechazado | Obl. (CD) | CI | ⚪ no disponible en Free con repo privado; se activa (`release` y `main`) al hacer público el repositorio (README, *Al hacer público el repositorio*) |
+| RS-18c | **Supuesto documentado: un único colaborador con escritura.** Si entra otro: mover el repo a una organización y usar un *runner group* (solo existen en organizaciones) limitado a `deploy.yml@refs/heads/main`, o un agente de despliegue disparado por *webhook* firmado | CICD-SEC-5 | Lista de colaboradores revisada por fase | Obl. (CD) | CI | ✅ supuesto documentado (CODEOWNERS); con ADR-005 ya no hay runner que proteger, así que solo afecta a la disciplina de ramas |
+| RS-18d | **Runner efímero**: `--ephemeral` (contenedor nuevo por job), sin `network_mode: host`, usuario no root en el contenedor, credenciales del runner no persistentes; el token de registro (vida corta) nunca va al repositorio | CICD-SEC-7 | `docker inspect` del runner; dos jobs seguidos no comparten workspace | Obl. (CD) | CI | ⚪ retirado (ADR-005): no hay runner propio |
+| RS-18e | **Socket de Docker**: montar el socket del host equivale a root. Se documenta como riesgo aceptado en local (ADR del CI/CD) o se usa un daemon dedicado (DinD o *rootless*). Un *socket proxy* sin autorización **no** cuenta como mitigación | CICD-SEC-7 | ADR-004 | Obl. (CD) | CI | ⚪ retirado (ADR-005): ningún sistema externo recibe el socket. `run.sh` usa el Docker de quien lo ejecuta, con sus propios permisos |
+| RS-18f | **Mínimo privilegio del `GITHUB_TOKEN`**: `permissions: {}` por defecto y permisos mínimos por job; permisos del repositorio en *read*; `checkout` con `persist-credentials: false` | CICD-SEC-5 | `zizmor` (`excessive-permissions`) | Obl. (CD) | CI | ✅ `zizmor` sin hallazgos en local y en CI (PR #4) |
+| RS-18g | **Acciones seguras**: acciones de terceros fijadas por SHA completo (Dependabot `github-actions`); sin `pull_request_target`; ningún `${{ github.event.* }}` dentro de `run:` (pasar por `env:`) | CICD-SEC-3, 4 | `zizmor` (`unpinned-uses`, `template-injection`, `dangerous-triggers`) | Obl. (CD) | CI | ✅ acciones fijadas por SHA, `zizmor` y `actionlint` sin hallazgos en local y en CI (PR #4); sin disparador `push`, así que las cachés del CI nunca alimentan un artefacto publicado |
+| RS-18h | **Integridad del artefacto**: la imagen se construye en CI (runners de GitHub) y se publica en GHCR; el despliegue usa el `@sha256` devuelto por la misma ejecución (nunca `build:` ni etiquetas mutables en el runner); `main` no construye: promueve los *digests* del mismo árbol de código probado en `release`. Las atestaciones de procedencia no existen en repos privados con Free (ADR-004 §2) | CICD-SEC-9 | Un árbol de código sin imágenes de `release` hace fallar el despliegue de `main` | Obl. (CD) | CI | 🟡 adaptado (ADR-005): las imágenes se construyen en local etiquetadas con el commit (árbol limpio obligatorio); production no reconstruye y solo despliega imágenes con `staging-verified-<commit>`. Sin registro ni atestación: la marca es local y quien tiene acceso al Docker podría crearla a mano (riesgo aceptado en ADR-005) |
+| RS-18i | **Secretos de despliegue** como *environment secrets* (o, si el plan no ofrece *environments* en repos privados, secretos de repositorio usados solo por el job `deploy`, junto con el supuesto de RS-18c); nunca en `.env` del runner ni en `environment:` del compose; sin depuración de pasos | CICD-SEC-6 | gitleaks; `docker inspect` sin secretos en `Env` | Obl. (CD) | CI | ✅ ni el CI ni el despliegue usan secretos (ADR-005) |
+| RS-18j | **Despliegue seguro y reversible**: `concurrency` sin cancelación, `timeout-minutes`; *rollback* al *digest* anterior si falla el *smoke test*; registro de quién, qué commit y qué *digest* | CICD-SEC-1, 10 · CWE-778 | E2E del pipeline con *smoke test* fallido → *rollback* | Obl. (CD) | CI | ✅ *rollback* verificado con una imagen rota en staging; `deploy.sh` registra quién, cuándo y qué commit / 🟡 repetir la prueba con `run.sh` |
 | RS-19 | **Consumo seguro de APIs**: `order-processor` valida las respuestas de las dependencias (cuerpo ≤ 64 KiB, `Content-Type` estricto, sin seguir redirecciones, enum desconocido = error definitivo) | API10:2023 | WireMock: cuerpo de 10 MB, 302 y enum nuevo → error definitivo | Obl. | 3 | 🟡 |
 | RS-20 | **Deserialización segura**: el listener consume bytes y parsea a un DTO fijo (sin cabeceras de tipo `__TypeId__`, sin `trusted.packages=*`); detección de claves duplicadas y de tokens sobrantes; validación y mapeo desde el **mismo** árbol parseado; el publicador de la DLT descarta las cabeceras entrantes `x-*`, `kafka_*` y `__*` | ASVS V1 · CWE-502 · CWE-436 | Unitarias: `__TypeId__` ajeno y clave duplicada → `VALIDATION_ERROR`; `x-error-category` falso → la DLT lleva solo la propia | Obl. | 2 / 3 | 🟡 |
 
@@ -214,10 +215,9 @@ flowchart LR
     subgraph GH[GitHub]
         REPO[Repositorio y workflows]
         GHR[Runners alojados: build, tests, escaneos]
-        GHCR[(GHCR: imágenes atestadas)]
     end
     subgraph HOST[Host local]
-        RUN[Runner propio: solo deploy]
+        RUN[run.sh: build y deploy]
         DOCKER[Docker daemon]
         subgraph DATA[Red data]
             K1[(orders.created.v1)]
@@ -242,10 +242,9 @@ flowchart LR
     OP --> K3
     OPS -- TB4 --> K3
     OPS -- TB4 replay --> K1
-    DEV -- TB6 --> REPO --> GHR --> GHCR
-    REPO -- TB6 --> RUN
-    GHCR --> RUN
-    RUN -- TB5 socket --> DOCKER
+    DEV -- TB6 --> REPO --> GHR
+    DEV -- TB5 --> RUN
+    RUN -- socket --> DOCKER
     OPS -- TB7 puertos 127.0.0.1 --> K1
     OPS -- TB7 --> M
     OP --> LOG
@@ -259,8 +258,8 @@ flowchart LR
 | TB2 `order-processor` → APIs | Consultas HTTP | Fallos y latencia; SSRF a través del identificador; respuestas maliciosas |
 | TB3 Kafka → consumidores | Resultados | Duplicados (*at-least-once*); resultados falsos si otro puede escribir |
 | TB4 Operador → DLT, entrada | *Replay* | Mensajes falsos o alterados, sin auditoría |
-| TB5 Runner → Docker | Despliegue | El socket da control total del host |
-| TB6 Desarrollador → repo → runner | Código de workflows | Cualquier rama con un workflow ejecuta código en el runner propio |
+| TB5 Desarrollador → `run.sh` → Docker | Build y despliegue local | Construir y ejecutar código del checkout; quien lo hace ya controla su Docker, así que no hay escalada |
+| TB6 Desarrollador → repo → runners de GitHub | Código de workflows | Un PR con un workflow malicioso; sin secretos ni runner propio, su alcance es una máquina efímera de GitHub y el `GITHUB_TOKEN` de solo lectura |
 | TB7 Host → puertos publicados | Kafka y MongoDB sin autenticación | Cualquier proceso del host lee o escribe tópicos, offsets y la base |
 
 ### 7.2 Metodología de riesgo
@@ -316,8 +315,8 @@ flowchart LR
 | T-30 | Logs (`json-file`) | R | Una avalancha de mensajes inválidos rota los logs y borra la evidencia; acciones del operador sin rastro | M | M | M | Muestreo de logs repetidos; logs fuera del host (opcional); auditoría de *replay* y despliegue | B | Prueba con inválidos: la evidencia de un pedido sobrevive | Obl. / Opc. | 🟡 F4 |
 | T-31 | *Actuator* y métricas | I / D | Exponer `env`, `heapdump` o métricas con etiquetas de `orderId` o `clientId` (fuga y cardinalidad) | M | M | M | Exposición en lista cerrada; puerto de gestión separado y sin publicar; etiquetas sin IDs | B | `GET /env` → 404 (✅ en `HealthEndpointTest`); test de etiquetas al añadir métricas | Obl. / Opc. | ✅ lista cerrada / 🟡 puerto separado y etiquetas (F5) |
 | T-32 | Contratos / CI | T | Un PR "relaja" la validación sin romper la compatibilidad (quita `pattern` o `maxItems`): `oasdiff` no lo detecta | M | A | A | CODEOWNERS en `contracts/**` y `.github/**`; test de invariantes de seguridad del esquema | M | Job de contratos | Obl. | 🟡 CI |
-| T-33 | Pipeline CI/CD | T | Imagen alterada entre *build* y *deploy* (otra rama construye la misma etiqueta en el daemon compartido) | M | A | A | RS-18h (despliegue por *digest*; production solo recibe `verified-tree-<hash>`, marcado tras pasar staging) | M | Un árbol sin `verified-tree` no se promueve; *digest* inválido → falla | Obl. (CD) | 🟡 implementado (`verify` tras staging, `promote` solo `verified-tree`); residual: etiquetas mutables para quien tiene escritura |
-| T-34 | Pipeline CI/CD | E / I | Workflow de **cualquier rama** en el runner propio con el socket de Docker (root en el host); `GITHUB_TOKEN` amplio; inyección de scripts (CA-16) | M | C | A | RS-18a–j | A | *Hook* del runner, `zizmor`, `actionlint`, chequeo de runners | Obl. (CD) | ⚪ aceptado (§7.4) con RS-18a–j |
+| T-33 | Entrega local | T | Llega a production una imagen distinta de la que pasó staging (reconstrucción, etiqueta reutilizada o código sin commitear) | M | A | A | RS-18h: etiquetas por commit con árbol limpio; production no construye y exige `staging-verified-<commit>` | B | Production de un commit sin marca → rechazo; `staging` con cambios sin commitear → rechazo | Obl. (CD) | 🟡 implementado en `run.sh`; residual: la marca es local (ADR-005) |
+| T-34 | Pipeline CI/CD | E / I | Workflow en un PR que intenta ejecutar código fuera de los runners de GitHub, robar el `GITHUB_TOKEN` o inyectar scripts (CA-16) | B | M | B | No existe runner propio (ADR-005); RS-18f, RS-18g | B | `check-workflow-runners.sh`, `zizmor`, `actionlint` | Obl. (CD) | ✅ riesgo de root en el host eliminado con ADR-005 (antes ⚪ aceptado con el runner propio) |
 
 ### 7.4 Riesgos aceptados
 
@@ -326,7 +325,7 @@ flowchart LR
 | Sin autenticación ni TLS entre componentes en local (T-01, T-10, T-13, T-15, T-22, T-23) | Entorno local de simulación; red segmentada y límite de confianza documentado | Tech Lead | Antes de cualquier despliegue fuera de la máquina local (**no** cuenta para la definición de terminado productiva) |
 | El precio unitario viene del productor y no se contrasta con un catálogo de precios (T-02, CA-01) | El enunciado no define una fuente de precios; `products-api` no expone precios | Tech Lead + dueño de negocio | En la defensa de la prueba; si negocio exige integridad de precios, contrato de precios por mercado |
 | Spring Boot 3.5 sin soporte *open source* desde el 2026-06-30 | Restricción del enunciado ([notas de implementación](implementation-notes.md#5-riesgos-residuales)) | Tech Lead | Al cerrar la prueba |
-| Socket de Docker del host en el runner propio (T-34) si no se usa un daemon dedicado | Entorno local con un único colaborador (RS-18c) | Tech Lead | Al decidir ADR-004 o si entra otro colaborador |
+| La marca `staging-verified-<commit>` es local y se puede crear a mano (T-33, RS-18h) | Entrega local de una persona; quien accede a ese Docker ya controla los contenedores (ADR-005) | Tech Lead | Si aparece un entorno compartido: registro de imágenes con firma o atestación |
 
 ---
 

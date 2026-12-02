@@ -15,6 +15,27 @@ Kafka (orders.created.v1) → order-processor (Java 21 / Spring Boot 3)
 > [plan](docs/architecture-proposal.md#12-plan-de-implementación-incremental) y
 > [notas de implementación](docs/implementation-notes.md)).
 
+## Guía rápida para evaluadores
+
+Solo necesitas **Docker** (Docker Desktop, o Docker Engine ≥ 28 en Linux) y **git**. No hace falta instalar Go,
+Node ni Java, ni configurar credenciales, cuentas ni archivos `.env`: todo se compila y se prueba dentro de
+contenedores.
+
+```sh
+git clone https://github.com/jmedinr/b2b-orders-platform.git
+cd b2b-orders-platform
+./run.sh up        # construye y levanta todo, y ejecuta el smoke test (exit 0 = sano)
+./run.sh test      # pruebas de los tres servicios, en contenedores
+./run.sh down -v   # al terminar: detiene y borra los datos
+```
+
+- En Windows, ejecuta `./run.sh` desde **Git Bash**. Sin bash, lo equivalente a `up` es
+  `docker compose up -d --build --wait`.
+- Los servicios quedan en `127.0.0.1`: order-processor `:28080`, products-api `:28081`, clients-api `:28082`
+  (`GET /health`). Todo vive en el proyecto de Compose `b2b-orders-dev` y no toca nada más de tu Docker.
+- La primera ejecución descarga imágenes y dependencias, y tarda unos minutos.
+- Para ver el flujo completo de entrega (staging → production) en tu máquina: [Entornos y despliegue](#entornos-y-despliegue).
+
 ## Estructura
 
 | Ruta | Contenido |
@@ -26,13 +47,13 @@ Kafka (orders.created.v1) → order-processor (Java 21 / Spring Boot 3)
 | `docs/requirements-and-threat-model.md` | Requisitos (RF/RNF/RS), casos de uso y de abuso, matriz de amenazas STRIDE y trazabilidad a pruebas |
 | `contracts/` | Contratos: OpenAPI de las APIs internas y JSON Schemas de los eventos |
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
-| `infra/ci-runner/` | Runner local efímero que solo despliega ([ADR-004](docs/adr/004-ci-cd-local-deployment.md)) |
+| `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
 | `scripts/smoke-test.sh` | Verificación de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
-| `scripts/deploy.sh` | Despliegue por *digest* a staging o production, con *rollback* automático |
+| `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático (lo invoca `run.sh`) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
-| `docker-compose.yml` | Definición del despliegue (la que usa el CD) |
-| `docker-compose.override.yml` | Solo para desarrollo manual: publica Kafka y MongoDB en el host |
-| `.github/` | Workflows de CI y CD, Dependabot, CODEOWNERS, configuración de `actionlint` y `zizmor` |
+| `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
+| `docker-compose.override.yml` | Solo para desarrollo: publica Kafka y MongoDB en el host |
+| `.github/` | Workflow de CI, Dependabot, CODEOWNERS, configuración de `zizmor` |
 | `order-processor/` | Worker y núcleo de negocio (Java 21, Spring Boot 3.5) |
 | `products-api/` | Catálogo de productos (Go, `net/http`; Huma llega con el endpoint de productos, [ADR-003](docs/adr/003-openapi-generation-and-drift.md)) |
 | `clients-api/` | Clientes / distribuidores (NestJS 11, TypeScript estricto) |
@@ -41,35 +62,28 @@ Kafka (orders.created.v1) → order-processor (Java 21 / Spring Boot 3)
 
 | Herramienta | Versión | Para qué |
 |---|---|---|
-| Docker Desktop, o Docker Engine ≥ 28 en Linux | Compose ≥ 2.20 | Ejecutar toda la plataforma |
-| Go | ≥ 1.26 (líneas con soporte de seguridad) | Desarrollo y pruebas de `products-api` fuera de contenedores |
-| Node.js | 22 LTS | Desarrollo y pruebas de `clients-api` |
-| JDK | 21 (compila con `release 21`; JDK superiores sirven para desarrollar) | Desarrollo y pruebas de `order-processor` |
+| Docker Desktop, o Docker Engine ≥ 28 en Linux | Compose ≥ 2.20 | **Lo único obligatorio**: ejecutar y probar toda la plataforma |
+| git + bash (en Windows, Git Bash) | — | Clonar y usar `run.sh` |
+| Go | ≥ 1.26 (líneas con soporte de seguridad) | Opcional: desarrollar `products-api` fuera de contenedores |
+| Node.js | 22 LTS | Opcional: desarrollar `clients-api` fuera de contenedores |
+| JDK | 21 (compila con `release 21`; JDK superiores sirven para desarrollar) | Opcional: desarrollar `order-processor` fuera de contenedores |
 
-Todo se ejecuta en contenedores; las herramientas de lenguaje solo hacen falta para desarrollar o correr pruebas
-fuera de Docker. En Linux se exige Docker Engine ≥ 28: en versiones anteriores, otros equipos de la misma red
-podían alcanzar puertos publicados solo en `127.0.0.1`.
+En Linux se exige Docker Engine ≥ 28: en versiones anteriores, otros equipos de la misma red podían alcanzar
+puertos publicados solo en `127.0.0.1`.
 
 ## Ejecución
 
-Hay tres formas de tener la plataforma corriendo en tu Docker local:
-
-| Forma | Cómo | Proyecto de Compose | Puertos en el host |
-|---|---|---|---|
-| Desarrollo manual | `docker compose up -d --build --wait` | `b2b-orders-dev` | 28080–28082 + Kafka 9094 + MongoDB 27017 |
-| **staging** (rama `release`) | Automático vía CI/CD (ver [CI/CD](#cicd)) | `b2b-orders-staging` | 18080–18082 |
-| **production** (rama `main`) | Automático vía CI/CD | `b2b-orders-production` | 8080–8082 |
-
-Desarrollo manual:
-
 ```sh
-docker compose up -d --build --wait   # construye, despliega y espera a que todo esté healthy
-sh scripts/smoke-test.sh              # verifica que el despliegue es usable; exit 0 = sano
-docker compose ps                     # estado
+./run.sh up                 # construye, levanta y ejecuta el smoke test
+./run.sh status             # entornos en marcha
+./run.sh smoke              # vuelve a verificar (dev por defecto; también staging o production)
 docker compose logs -f <servicio>
-docker compose down                   # detiene (conserva datos)
-docker compose down -v                # detiene y borra los volúmenes de Kafka y MongoDB
+./run.sh down               # detiene (conserva datos)
+./run.sh down -v            # detiene y borra los volúmenes de Kafka y MongoDB
 ```
+
+`./run.sh help` lista todos los comandos. Los entornos staging y production se explican en
+[Entornos y despliegue](#entornos-y-despliegue).
 
 Redesplegar un servicio tras un cambio, como en un despliegue real:
 
@@ -204,6 +218,14 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 
 ## Pruebas
 
+Todo en contenedores, sin herramientas instaladas:
+
+```sh
+./run.sh test     # Go (vet + race), NestJS (typecheck, lint, unitarias, endpoint) y Java (mvnw verify)
+```
+
+Con las herramientas de cada lenguaje instaladas:
+
 ```sh
 # products-api (Go)
 cd products-api && go vet ./... && go test ./...
@@ -230,7 +252,7 @@ docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offl
 ```
 
 El *smoke test* lanza contenedores efímeros (`busybox`) dentro de las redes de Compose. No depende de puertos del
-host y funciona igual desde la terminal que desde el runner. Comprueba:
+host y funciona igual en cualquier entorno y sistema operativo. Comprueba:
 - `/health` de los tres servicios;
 - que la red de las APIs **no** alcanza Kafka ni MongoDB;
 - los tres tópicos;
@@ -238,69 +260,58 @@ host y funciona igual desde la terminal que desde el runner. Comprueba:
 
 Acepta el nombre del proyecto: `sh scripts/smoke-test.sh b2b-orders-staging`.
 
-## CI/CD
+## Entornos y despliegue
 
-Diseño completo en [ADR-004](docs/adr/004-ci-cd-local-deployment.md). El destino es **solo el Docker local**.
+Diseño en [ADR-005](docs/adr/005-simplified-local-delivery.md). Todo se despliega en el **Docker local** con
+`run.sh`, sin registro de imágenes, tokens ni runner propio: cualquiera que clone el repositorio puede reproducir el
+flujo completo.
+
+| Entorno | Comando | Proyecto de Compose | Puertos en el host |
+|---|---|---|---|
+| desarrollo | `./run.sh up` | `b2b-orders-dev` | 28080–28082 + Kafka 9094 + MongoDB 27017 |
+| **staging** (testing) | `./run.sh staging` | `b2b-orders-staging` | 18080–18082 |
+| **production** (entregable) | `./run.sh production [commit]` | `b2b-orders-production` | 8080–8082 |
 
 ```
-feature/* ──PR──▶ release ──▶ CI completo ──▶ imágenes en GHCR ──▶ staging (1808x) + smoke test
-                     │ PR, una vez validado en staging
-                     ▼
-                   main ──▶ promoción de las MISMAS imágenes ──▶ production (808x)
+commit ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<servicio>:<commit> ──▶ staging + smoke test
+                                         │ solo si staging pasa: etiqueta staging-verified-<commit>
+                                         ▼
+            ./run.sh production <commit> ──▶ las MISMAS imágenes, sin reconstruir ──▶ production
 ```
 
-| Rama | Entorno | Qué ocurre al integrar |
-|---|---|---|
-| PR hacia `release` | — | `ci.yml` en runners de GitHub: build, lint, pruebas, contratos, seguridad y despliegue de prueba |
-| `release` | **staging** (testing) | CI otra vez, build y publicación en GHCR, despliegue por *digest*, *smoke test*; *rollback* si algo falla. Si staging pasa, las imágenes quedan marcadas `verified-tree-<hash>` |
-| `main` | **production** (entregable) | Sin pruebas ni build: despliega los *digests* `verified-tree-<hash>` de su árbol de código. Si ese código no pasó staging, el despliegue falla |
+- **staging** exige un árbol de trabajo sin cambios: las imágenes se etiquetan con el commit del que salen.
+- **production** no construye ni prueba: despliega las imágenes de ese commit solo si tienen la marca
+  `staging-verified-<commit>`. Si el commit no pasó staging, se niega.
+- **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* o si se
+  interrumpe con Ctrl+C, se vuelven a desplegar las imágenes anteriores de los cuatro servicios. Los datos (Kafka,
+  MongoDB) no se revierten.
+- Con desarrollo, staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
 
-### Puesta en marcha (una vez)
+### Ramas y CI
 
-1. **Rama `release`** creada a partir de `main` y subida a GitHub.
-2. **Runner local**: en una terminal con `gh` autenticado y Docker Desktop abierto:
-
-   ```sh
-   # Primera vez: main aún no tiene infra/ci-runner, así que la imagen del runner sale de release
-   RUNNER_SOURCE_REF=origin/release bash infra/ci-runner/run-runner.sh
-   # A partir de la primera promoción a main:
-   bash infra/ci-runner/run-runner.sh
-   ```
-
-   - Mientras está corriendo, cada despliegue lo atiende un contenedor nuevo que hace un solo job y desaparece.
-   - La configuración del runner es de un solo uso y se pide con tu sesión de `gh`: ningún token queda en disco.
-   - Si no está corriendo, el job `deploy` espera en cola.
-   - **El runner solo acepta el job `deploy` de `deploy.yml` desde `release` o `main`.** Lo impone un *hook* dentro
-     de su imagen, que se construye desde `origin/main` (no desde tu directorio de trabajo), así que una rama no
-     puede cambiarlo.
-3. **Memoria:** con staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
-4. **Recomendado:** hacer de `release` la rama por defecto del repositorio (*Settings → General*). Así los PR y las
-   actualizaciones de seguridad de Dependabot apuntan a `release` en lugar de a `main`.
-5. **Migración única:** si alguna vez corriste el stack con el nombre antiguo `b2b-orders` (antes de separar los
-   proyectos), detenlo con `docker compose -p b2b-orders down`. `deploy.sh` se niega a desplegar mientras siga
-   activo.
-6. **Prueba del runner con una rama señuelo (una vez, antes de confiar en él).**
-   - Con el runner corriendo, sube una rama desechable con un workflow que apunte a `runs-on: [self-hosted,
-     b2b-deploy]` y que intente sobrescribir `GITHUB_WORKFLOW_REF` y `GITHUB_JOB` en `env:`.
-   - El job debe fallar en el *hook* con "Deploy runner refused this job".
-   - Después borra la rama. Hasta hacer esta prueba, RS-18a se considera pendiente en el modelo de amenazas.
-
-### Desplegar a mano (sin CI)
-
-`scripts/deploy.sh` acepta imágenes fijadas por *digest* y hace lo mismo que el CD, incluido el *rollback*:
-
-```sh
-export PRODUCTS_API_IMAGE=ghcr.io/jmedinr/b2b-orders-platform/products-api@sha256:…   # y las otras tres
-bash scripts/deploy.sh staging     # o production
+```
+feature/* ──PR──▶ release ──PR──▶ main
 ```
 
-### Límites del plan Free (repo privado)
+| Evento | Qué ocurre |
+|---|---|
+| PR hacia `release` o `main` | `ci.yml` en runners de GitHub: build, lint, pruebas, contratos, seguridad y despliegue completo de prueba con *smoke test* |
 
-Sin ramas protegidas, sin *environments* y sin atestaciones de artefactos. Las compensaciones están en ADR-004:
-- el CI se vuelve a ejecutar antes de cada despliegue a staging;
-- `main` solo despliega lo que pasó por `release`;
-- el despliegue se hace por *digest*;
-- hay un único colaborador.
+- `release` es la rama de integración: lo que se integra ahí se prueba en staging con `./run.sh staging`.
+- `main` es el entregable: se integra desde `release` solo después de pasar staging, y se despliega con
+  `./run.sh production <commit>`.
+- El CI no necesita secretos y no toca ninguna máquina local. En un repositorio público los runners de GitHub son
+  gratuitos.
+
+### Al hacer público el repositorio
+
+1. Comprobar que no hay secretos en el historial: `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact /repo`
+   (también lo hace el CI en cada PR).
+2. En *Settings → Branches*, proteger `release` y `main`: PR obligatorio y el check `ci` en verde. En repositorios
+   públicos el plan Free lo permite.
+3. Revisar que *Actions → General* exige aprobación para workflows de PR de colaboradores externos (valor por
+   defecto en repositorios públicos).
+4. Borrar las imágenes antiguas de GHCR del diseño anterior (ADR-004), si las hay: *Packages* del repositorio.
 
 ## Limitaciones conocidas
 
@@ -313,7 +324,5 @@ Sin ramas protegidas, sin *environments* y sin atestaciones de artefactos. Las c
   demostrar tolerancia a la caída de un nodo.
 - **Spring Boot 3.5 sin soporte *open source* desde el 2026-06-30:** el enunciado exige Spring Boot 3.x. Ver
   [riesgos residuales](docs/implementation-notes.md#5-riesgos-residuales).
-- **El runner local monta el socket de Docker**, lo que equivale a root en la máquina. Es un riesgo aceptado con
-  condiciones (un colaborador, solo `deploy.yml` desde `release`/`main`, runner efímero): ver ADR-004 y T-34.
-- **Sin ramas protegidas en el plan Free:** un push directo a `release` o `main` desplegaría sin PR. La disciplina
-  del flujo es organizativa mientras el repositorio siga en Free.
+- **Sin ramas protegidas mientras el repositorio sea privado (plan Free):** la disciplina del flujo
+  `feature → release → main` es organizativa hasta hacerlo público y activar la protección (ver arriba).

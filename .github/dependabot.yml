@@ -11,7 +11,7 @@ updates:
       actions: { patterns: ["*"] }
 
   - package-ecosystem: docker
-    directories: [/products-api, /clients-api, /order-processor, /infra/kafka, /infra/ci-runner]
+    directories: [/products-api, /clients-api, /order-processor, /infra/kafka]
     target-branch: release
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)

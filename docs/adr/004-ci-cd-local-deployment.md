@@ -1,6 +1,6 @@
 # ADR-004: CI/CD con GitHub Actions y despliegue automático en el Docker local
 
-- **Estado:** Aceptado
+- **Estado:** Reemplazado por [ADR-005](005-simplified-local-delivery.md) el 2026-12-02. Se conserva como registro de la decisión anterior y de por qué se abandonó.
 - **Fecha:** 2026-12-02
 - **Ámbito:** repositorio, pipeline y máquina local de despliegue
 

@@ -72,7 +72,7 @@ services:
 
   kafka-init:
     # The provisioning script is baked into a tiny image (no bind mount), so the stack can also be deployed
-    # by a Docker client whose files are not on the daemon's host (e.g. a containerized CI runner).
+    # by a Docker client whose files are not on the daemon's host (e.g. Docker in a VM or a remote daemon).
     build:
       context: ./infra/kafka
       args:

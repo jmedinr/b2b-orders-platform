@@ -3,7 +3,7 @@
 # not just that containers started. Exit code 0 = deployment healthy.
 #
 # Every probe runs from a short-lived container attached to the Compose networks, so the test does not depend on
-# host ports and behaves the same from a developer terminal and from the containerized deploy runner.
+# host ports and behaves the same in every environment and on every host OS.
 #
 # Usage: sh scripts/smoke-test.sh [compose-project]       (default: $COMPOSE_PROJECT_NAME or b2b-orders-dev)
 set -eu
