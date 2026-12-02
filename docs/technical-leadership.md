@@ -64,9 +64,15 @@ Todos en [`contracts/`](../contracts/README.md):
 | Pruebas | Unitarias + Testcontainers | `go test -race` | Jest + Supertest | Ejemplos validan |
 | Compatibilidad | — | — | — | `oasdiff breaking --fail-on ERR` contra `main` + caso canario que debe fallar |
 | Deriva de contrato | — | OpenAPI regenerada = commiteada | OpenAPI regenerada = commiteada | `git diff --exit-code contracts/openapi/` |
-| Seguridad | `gitleaks` (secretos) y `osv-scanner` (dependencias) en todo el repo | | | |
+| SCA (dependencias) | `dependency-check` (transitivas) | `govulncheck` | `npm audit --omit=dev` | — |
+| Seguridad transversal | `gitleaks` (secretos), `osv-scanner`, SAST (Semgrep o CodeQL), `trivy image`, `hadolint` y política de contenedores (`jq` sobre `docker compose config`), `actionlint` + `zizmor` sobre los workflows | | | Invariantes de seguridad de los esquemas |
 
-Un pipeline por servicio, disparado por cambios en su carpeta (o en `contracts/`), para que el CI sea rápido.
+Los controles de seguridad siguen el [modelo de amenazas](requirements-and-threat-model.md) (RS-05, RS-09, RS-11,
+RS-17, RS-18a–j). Fallan con hallazgos de severidad Crítica o Alta que tengan corrección disponible. Las excepciones
+se registran con fecha de revisión.
+
+Un pipeline por servicio, disparado por cambios en su carpeta (o en `contracts/`), para que el CI sea rápido. Build,
+pruebas y escaneos corren en runners alojados por GitHub. El runner propio solo despliega (RS-18a).
 
 ## 6. Criterios para aprobar o rechazar una decisión técnica
 
@@ -143,6 +149,10 @@ código y al final *contract*.
 - CI en verde: build, lint, pruebas, contratos, secretos y dependencias.
 - Documentación al día: propuesta, ADRs, notas de implementación con deuda y riesgos residuales.
 - Ningún secreto en el repositorio ni en los logs.
-- Matriz de [requisitos y amenazas](requirements-and-threat-model.md) sin filas 🟡 del alcance obligatorio: cada
-  `RF`, `RNF` y `RS` obligatorio está ✅ con su prueba, o ⚪ con el riesgo aceptado y su motivo.
+- Matriz de [requisitos y amenazas](requirements-and-threat-model.md) (§9): ninguna fila de alcance obligatorio en
+  🟡. Esto incluye `RF`, `RNF`, `RS`, `CA`, `T` y entregables `E`, y un estado mixto cuenta como 🟡. Las ⚪ solo
+  valen con motivo y responsable.
 - Cada PR pasó por revisión de código **y** de seguridad; las amenazas nuevas se añadieron a la matriz.
+
+**Para una versión productiva**, además: ninguna fila de alcance **Prod.** puede quedar en ⚪ por ser "solo local".
+Eso exige autenticación y TLS entre componentes, ACL de Kafka y gestión de secretos (RS-15).

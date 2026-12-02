@@ -4,11 +4,31 @@ Documento de diseño que traduce el enunciado y la [propuesta de arquitectura](a
 requisitos **verificables**. Cada requisito, caso de abuso y amenaza tiene un identificador estable y apunta a la
 prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 
-- **Convención de identificadores:** `RF` funcional · `RNF` no funcional · `CU` caso de uso · `CA` caso de abuso ·
-  `RS` requisito de seguridad · `T` amenaza (STRIDE).
-- **Estado:** ✅ implementado y probado · 🟡 planificado (fase indicada) · ⚪ aceptado o fuera de alcance (con motivo).
-- **Mantenimiento:** cada PR que implemente o cambie un requisito actualiza su fila (estado y prueba). La revisión de
-  seguridad de cada PR contrasta el cambio con la matriz de amenazas (§7).
+## 0. Leyenda
+
+- **Identificadores:** `RF` funcional · `RNF` no funcional · `CU` caso de uso · `CA` caso de abuso ·
+  `RS` requisito de seguridad · `T` amenaza (STRIDE) · `E` entregable.
+- **Alcance:**
+  - **Obl.** = obligatorio para entregar la prueba técnica.
+  - **Opc.** = opcional del enunciado (PDF §18).
+  - **Prod.** = exigible solo antes de un despliegue productivo; en local se acepta con motivo.
+- **Fase** (alineadas con la propuesta §12):
+  - 0 = diseño y contratos;
+  - 0.5 = esqueleto desplegable (*walking skeleton*, ver [notas](implementation-notes.md));
+  - 1 = servicios satélite;
+  - 2 = dominio de `order-processor`;
+  - 3 = adaptadores y *slice* vertical;
+  - 4 = robustez, E2E de fallos y cierre;
+  - CI = pipeline de CI/CD;
+  - 5 = opcionales.
+- **Estado:**
+  - ✅ implementado **y** verificado por la prueba citada;
+  - 🟡 pendiente (planificado en la fase indicada); un estado mixto ("✅ X / 🟡 Y") cuenta como 🟡;
+  - ⚪ riesgo aceptado o fuera de alcance, con motivo.
+- **Mantenimiento:**
+  - Cada PR que implemente o cambie un requisito actualiza su fila: estado y nombre real de la prueba.
+  - La revisión de seguridad de cada PR contrasta el diff con §7. Una amenaza nueva se añade como fila `T-xx`,
+    no como comentario suelto.
 
 ---
 
@@ -20,62 +40,72 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 | `order-processor` | Servicio propio | Consume, enriquece, decide, persiste, publica |
 | `products-api`, `clients-api` | Servicios propios | Responden consultas de `order-processor` |
 | Consumidores aguas abajo | Sistemas externos | Leen `orders.processed.v1` |
-| Operador / soporte | Persona | Diagnostica, hace *replay* desde la DLT, despliega |
-| Desarrollador / CI | Persona / sistema | Cambia código y contratos, construye y despliega imágenes |
+| Operador / soporte | Persona | Diagnostica, hace *replay* desde la DLT, opera Kafka |
+| Desarrollador | Persona | Cambia código, contratos y workflows; hace push de ramas |
+| GitHub Actions y runner propio | Sistema | Construye, prueba y despliega en el Docker local |
 
 | Activo | Por qué importa |
 |---|---|
 | Resultado del pedido (estado, importes) | Efecto de negocio y contable; debe ser único y correcto |
 | Datos del cliente (segmento, régimen fiscal) | Determinan descuentos e impuestos; información comercial |
 | Catálogo (estado, categoría fiscal) | Determina elegibilidad e impuestos |
-| Eventos en Kafka (entrada, salida, DLT) | Fuente y salida del proceso; la DLT conserva *payloads* originales |
-| Contratos (OpenAPI, JSON Schema) | Romperlos rompe la integración entre equipos |
-| Imágenes y pipeline de despliegue | Lo que se despliega es lo que corre: cadena de suministro |
+| Eventos y offsets de Kafka (entrada, salida, DLT, *consumer group*) | Fuente y salida del proceso; un offset movido salta o repite pedidos |
+| Contratos (OpenAPI, JSON Schema) | Romperlos o relajarlos rompe la integración o la validación |
+| Imágenes, pipeline y host Docker | Lo que se despliega es lo que corre; el socket de Docker equivale a root en el host |
 
 ---
 
 ## 2. Requisitos funcionales
 
-| ID | Requisito | Origen | Fase | Prueba que lo demuestra | Estado |
-|---|---|---|---|---|---|
-| RF-01 | Consumir `orders.created.v1` con clave `orderId` | PDF §3, §5 | 3 | E2E Testcontainers: evento publicado → resultado persistido | 🟡 |
-| RF-02 | Validar el contrato de entrada: obligatorios, `items` 1–100, `productId` único, `quantity` entero > 0, `unitPrice` ≥ 0, mercado MX/CO/PE, moneda acorde, `eventVersion` ≥ 1, clave = `orderId` si no es nula, identificadores con patrón | PDF §5; propuesta S2, S5, S18, S19 | 2 | Unitarias del validador (un caso por regla y límite) | 🟡 |
-| RF-03 | Un mensaje inválido no se persiste como pedido y va a la DLT `VALIDATION_ERROR` | PDF §5, §11 | 3 | E2E: inválido → DLT, sin documento en MongoDB | 🟡 |
-| RF-04 | Consultar el cliente en `clients-api` | PDF §3 | 3 | Adaptador HTTP con WireMock | 🟡 |
-| RF-05 | Consultar cada producto en `products-api` por mercado | PDF §3 | 3 | Adaptador HTTP con WireMock | 🟡 |
-| RF-06 | Elegibilidad: cliente existe y `ACTIVE`, mismo mercado, productos existen y `ACTIVE`; si no, `REJECTED` con razón y precedencia determinista | PDF §7; propuesta S17 | 2 | Unitarias de `EligibilityPolicy` (cada regla y combinaciones) | 🟡 |
-| RF-07 | Descuento 3 % por línea para `WHOLESALE` con cantidad ≥ 20 | PDF §7 | 2 | Unitarias en el umbral (19, 20, 21) y por segmento | 🟡 |
-| RF-08 | Impuestos por mercado × categoría; 0 % si el régimen es `EXEMPT` | PDF §7 | 2 | Unitaria parametrizada de la matriz 3 × 3 + exención | 🟡 |
-| RF-09 | Cálculo por línea con `BigDecimal`, `HALF_UP` a 2 decimales; totales = suma de importes redondeados | PDF §7 | 2 | Unitarias de redondeo + *golden test* del enunciado | 🟡 |
-| RF-10 | Persistir el resultado (`APPROVED`, `REJECTED`, `TECHNICAL_FAILURE`) con los campos mínimos del PDF §8 | PDF §8 | 3 | Adaptador MongoDB con Testcontainers | 🟡 |
-| RF-11 | Publicar `orders.processed.v1` para `APPROVED` y `REJECTED` | PDF §9 | 3 | E2E: resultado en el tópico de salida, válido contra el esquema | 🟡 |
-| RF-12 | Enviar a `orders.processing.dlt` con el mensaje original y la metadata mínima | PDF §11 | 3 | E2E: cabeceras de la DLT conforme al contrato | 🟡 |
-| RF-13 | Mismo `eventId` repetido: sin segundo efecto de negocio | PDF §10 caso 1 | 3 | Concurrencia real con 2 hilos + E2E de duplicado | 🟡 |
-| RF-14 | Mismo `orderId` y `eventVersion` con distinto `eventId`: el primero gana, el segundo a la DLT `VERSION_CONFLICT` | PDF §10 caso 2 | 3 | Concurrencia real + E2E | 🟡 |
-| RF-15 | Versión menor tras una mayor: se descarta sin sobrescribir | PDF §10 caso 3 | 3 | E2E v2 → v1 + inserción simultánea v1/v2 | 🟡 |
-| RF-16 | `products-api`: `GET /products/{productId}?market=`, validación, errores RFC 9457, ≥ 10 productos semilla en 3 mercados | PDF §6 | 1 | Unitarias Go + prueba del handler | 🟡 |
-| RF-17 | `clients-api`: `GET /clients/{clientId}`, validación explícita, errores RFC 9457, ≥ 6 clientes semilla en 3 mercados | PDF §6 | 1 | Unitarias Jest + prueba del endpoint con Supertest | 🟡 |
-| RF-18 | `GET /health` (*liveness*) en los tres servicios | PDF §6 | 0.5 | `router_test.go`, `health.e2e-spec.ts`, `HealthEndpointTest` + *smoke test* | ✅ |
-| RF-19 | Simulación de fallos transitorios y definitivos activable por configuración | PDF §15 | 1 | Pruebas de cada ID de fallo con el flag activado y desactivado | 🟡 |
-| RF-20 | (Opcional) `GET /orders/{orderId}` y app Flutter | PDF §18 | 5 | — | ⚪ opcional |
+| ID | Requisito | Origen | Alc. | Fase | Prueba que lo demuestra | Estado |
+|---|---|---|---|---|---|---|
+| RF-01 | Consumir `orders.created.v1` con clave `orderId` | PDF §3, §5 | Obl. | 3 | E2E Testcontainers: evento publicado → resultado persistido | 🟡 |
+| RF-02 | Validar el contrato de entrada: obligatorios, `items` 1–100, `productId` único, `quantity` entero > 0, `unitPrice` ≥ 0, mercado MX/CO/PE, moneda acorde, `eventVersion` ≥ 1, clave = `orderId` si no es nula, identificadores con patrón | PDF §5; propuesta S2, S5, S18, S19 | Obl. | 2 | Unitarias del validador: un caso por regla y por límite | 🟡 |
+| RF-03 | Un mensaje inválido no se persiste como pedido; va a la DLT `VALIDATION_ERROR` con el *payload* original | PDF §5, §11 | Obl. | 3 | E2E: inválido → DLT y ningún documento en MongoDB | 🟡 |
+| RF-04 | Consultar el cliente en `clients-api` y mapear la respuesta | PDF §3 | Obl. | 3 | WireMock: 200 → modelo de dominio; 404 con `CLIENT_NOT_FOUND` → no encontrado; `X-Correlation-Id` enviado | 🟡 |
+| RF-05 | Consultar cada producto en `products-api` por mercado | PDF §3 | Obl. | 3 | WireMock: 200 → modelo; 404 con `PRODUCT_NOT_FOUND` o `PRODUCT_NOT_AVAILABLE_IN_MARKET`; la URL codifica `productId` y lleva `?market=` | 🟡 |
+| RF-06 | Elegibilidad: cliente existe y `ACTIVE`, mismo mercado, productos existen y `ACTIVE`; si no, `REJECTED` con razón y precedencia determinista (S17) y `totals = null` | PDF §7 | Obl. | 2 | Unitarias de `EligibilityPolicy`: cada regla y combinaciones de reglas para la precedencia | 🟡 |
+| RF-07 | Descuento del 3 % por línea para `WHOLESALE` con cantidad ≥ 20 | PDF §7 | Obl. | 2 | Unitarias en el umbral (19, 20, 21) y por segmento | 🟡 |
+| RF-08 | Impuestos por mercado × categoría; 0 % si el régimen es `EXEMPT` | PDF §7 | Obl. | 2 | Unitaria parametrizada de la matriz 3 × 3, más la exención | 🟡 |
+| RF-09 | Cálculo por línea con `BigDecimal` y `HALF_UP` a 2 decimales; los totales suman importes ya redondeados | PDF §7 | Obl. | 2 | Unitarias de redondeo + *golden test* con los datos semilla S16 (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11) | 🟡 |
+| RF-10 | Persistir el resultado con los campos del PDF §8 y el Anexo A de la propuesta | PDF §8 | Obl. | 3 | Testcontainers: `eventId`, `eventVersion`, `status`, *snapshot* del cliente, líneas, totales en `Decimal128`, `reason`, `receivedAt`, `processedAt`, `trace`, `schemaVersion` | 🟡 |
+| RF-11 | Publicar `orders.processed.v1` para `APPROVED` y `REJECTED` | PDF §9 | Obl. | 3 | E2E: evento en el tópico de salida, válido contra su esquema | 🟡 |
+| RF-12 | Enviar a `orders.processing.dlt` con el mensaje original y la metadata del contrato | PDF §11 | Obl. | 3 | E2E: cabeceras `x-*` conforme a `contracts/README.md` | 🟡 |
+| RF-13 | Mismo `eventId` repetido: sin segundo efecto de negocio; si el documento sigue `PENDING`, se republica el **mismo** `eventId` de salida | PDF §10 caso 1 | Obl. | 3 / 4 | F3: concurrencia real con 2 hilos contra MongoDB. F4: E2E de duplicado, incluida la republicación | 🟡 |
+| RF-14 | Mismo `orderId` y `eventVersion` con distinto `eventId`: el primero gana; el segundo va a la DLT `VERSION_CONFLICT` | PDF §10 caso 2 | Obl. | 3 / 4 | F3: concurrencia real. F4: E2E | 🟡 |
+| RF-15 | Una versión menor tras una mayor se descarta sin sobrescribir; dos versiones insertadas a la vez se resuelven a favor de la mayor | PDF §10 caso 3 | Obl. | 3 / 4 | F3: inserción simultánea v1/v2. F4: E2E v2 → v1 | 🟡 |
+| RF-16 | Una versión mayor reemplaza el resultado completo (sin campos residuales) y emite un nuevo evento de salida | Propuesta S3, §6 | Obl. | 3 / 4 | E2E v1 → v2: documento reemplazado y dos eventos de salida | 🟡 |
+| RF-17 | `REJECTED` es terminal para su versión; `TECHNICAL_FAILURE` no lo es (el mismo evento puede reprocesarse). Un TF de una versión nueva no reemplaza un resultado ya publicado (`lastTechnicalFailure`) | Propuesta S10, S11, §6 | Obl. | 3 / 4 | E2E: *replay* de un TF → `APPROVED`; v1 `APPROVED` → v2 TF → el documento conserva v1 | 🟡 |
+| RF-18 | Error externo **transitorio** (429, 500, 502, 503, 504, timeout, conexión rechazada): 3 intentos con *backoff* y *jitter*; al agotarse, `TECHNICAL_FAILURE` + DLT `EXTERNAL_TRANSIENT_EXHAUSTED` | PDF §11 | Obl. | 3 | WireMock: `verify(3, …)`, tiempos entre intentos, estado y DLT | 🟡 |
+| RF-19 | Error externo **definitivo** (400, 401, 403, 404 sin `code` del contrato, cuerpo ilegible, enum desconocido): sin reintento; `TECHNICAL_FAILURE` + DLT `EXTERNAL_DEFINITIVE_ERROR` | PDF §11; propuesta §5 | Obl. | 3 | WireMock: `verify(1, …)` por cada caso, estado y DLT | 🟡 |
+| RF-20 | `Retry-After` en 429/503: se espera como máximo 2 s y el intento cuenta | Propuesta §5 | Obl. | 3 | WireMock con `Retry-After: 10`: espera ≤ 2 s y 3 intentos en total | 🟡 |
+| RF-21 | Error de **persistencia o publicación transitorio**: excepción, reintento sin límite con *backoff* (máx. 30 s), partición bloqueada, offset sin confirmar; al recuperarse, `PENDING` → `PUBLISHED` | PDF §11; ADR-002 | Obl. | 4 | E2E con MongoDB detenido y con Kafka sin confirmar: nada se pierde y se recupera solo | 🟡 |
+| RF-22 | Error **inesperado** o de infraestructura permanente: 3 intentos → DLT `UNEXPECTED_ERROR` → commit | Propuesta §6 | Obl. | 3 | Test de clasificación del *error handler* con excepciones de cada tipo | 🟡 |
+| RF-23 | Respuesta parcial (cliente OK y un producto falla): todo el pedido queda en `TECHNICAL_FAILURE`; nunca aprobación parcial | PDF §11 | Obl. | 3 | WireMock: un producto 503 y los demás 200 → TF | 🟡 |
+| RF-24 | `products-api`: `GET /products/{productId}?market=`, validación, errores RFC 9457, ≥ 10 productos semilla en 3 mercados, transporte separado de la consulta, `context.Context` propagado hasta el repositorio | PDF §6 | Obl. | 1 | Unitarias del servicio; prueba del handler; test de que un contexto cancelado no llega al repositorio y devuelve error | 🟡 |
+| RF-25 | `clients-api`: `GET /clients/{clientId}`, validación explícita, errores RFC 9457, ≥ 6 clientes semilla en 3 mercados, controller, servicio y repositorio separados | PDF §6 | Obl. | 1 | Unitarias Jest del servicio y del repositorio; Supertest del endpoint | 🟡 |
+| RF-26 | `GET /health` (*liveness*) en los tres servicios | PDF §6 | Obl. | 0.5 | `TestHealthReturnsUp`, `health.e2e-spec.ts`, `HealthEndpointTest` + `scripts/smoke-test.sh` | ✅ |
+| RF-27 | Simulación de fallos transitorios **y** definitivos activable por configuración (desactivada por defecto) | PDF §15 | Obl. | 1 | Por cada ID de fallo: respuesta con el flag activado y comportamiento normal con el flag desactivado | 🟡 |
+| RF-28 | `GET /orders/{orderId}` y app Flutter | PDF §18 | Opc. | 5 | — | ⚪ opcional |
 
 ---
 
 ## 3. Requisitos no funcionales
 
-| ID | Atributo | Requisito medible | Fase | Prueba / evidencia | Estado |
-|---|---|---|---|---|---|
-| RNF-01 | Consistencia | Nunca un evento publicado sin pedido persistido; un pedido persistido sin evento solo de forma transitoria; un solo efecto de negocio por pedido | 3 | E2E de reanudación `PENDING`, escritura condicional, `PUBLISHED` condicional | 🟡 |
-| RNF-02 | Resiliencia | Timeouts HTTP 500 ms / 1.5 s; 3 intentos con *backoff* y *jitter*; presupuesto de 10 s por pedido; fallos transitorios de infraestructura bloquean la partición sin perder mensajes | 3–4 | WireMock con retrasos y 5xx; E2E con MongoDB detenido | 🟡 |
-| RNF-03 | Rendimiento | Peor caso por registro ≈ 65 s × `max.poll.records=3` < `max.poll.interval.ms` (300 s); latencia de un pedido ≈ la de su llamada HTTP más lenta | 3 | Revisión de configuración; prueba de carga opcional | 🟡 |
-| RNF-04 | Escalabilidad | Paralelismo entre pedidos por particiones (3); dentro de un pedido, máx. 8 llamadas simultáneas | 3 | Prueba con pedido de 100 ítems: nunca más de 8 en vuelo | 🟡 |
-| RNF-05 | Precisión | Ningún importe pasa por `double`: `BigDecimal` en Jackson y `Decimal128` en MongoDB | 2–3 | Test de deserialización + test del tipo BSON persistido | 🟡 |
-| RNF-06 | Observabilidad | Logs JSON con esquema común (`timestamp`, `level`, `service`, `message`, `correlationId`); una línea por transición; métricas del Anexo B de la propuesta | 0.5–4 | Tests de formato de log (✅ en los 3 esqueletos); métricas en fase 4 | 🟡 parcial |
-| RNF-07 | Mantenibilidad | El dominio no depende de Spring, Kafka, MongoDB ni HTTP | 2 | Regla ArchUnit | 🟡 |
-| RNF-08 | Compatibilidad | Contratos sin cambios incompatibles no versionados; OpenAPI generada = commiteada | 1, CI | `oasdiff --fail-on ERR` + canarios; *drift check* | 🟡 |
-| RNF-09 | Operabilidad | Despliegue de un comando; apagado controlado con drenaje acotado (salida 0); *smoke test* de despliegue | 0.5 | `docker compose up --wait`, `scripts/smoke-test.sh`, código de salida al detener | ✅ |
-| RNF-10 | Portabilidad | Todo corre en contenedores; el build funciona en Linux, macOS y Windows | 0.5, CI | CI en runner Linux | 🟡 |
-| RNF-11 | Calidad | Tests, lint y typecheck en verde en cada PR; revisión de código y de seguridad antes de integrar | CI | Pipeline obligatorio | 🟡 |
+| ID | Atributo | Requisito medible | Alc. | Fase | Prueba / evidencia | Estado |
+|---|---|---|---|---|---|---|
+| RNF-01 | Consistencia | Nunca un evento publicado sin pedido persistido. Un `PENDING` se republica en el siguiente ciclo de re-entrega del mismo registro. Un único efecto de negocio por pedido | Obl. | 3 / 4 | E2E de reanudación `PENDING`; escritura condicional; `PUBLISHED` condicional | 🟡 |
+| RNF-02 | Commit de offsets | `enable.auto.commit=false`, `AckMode.RECORD`: el offset solo se confirma tras persistir y publicar. Una interrupción en cualquier punto deja un único efecto de negocio | Obl. | 4 | E2E: se mata el proceso entre persistir y confirmar → re-entrega → un solo efecto | 🟡 |
+| RNF-03 | Rendimiento | Peor caso de 65 s por registro × `max.poll.records=3` < `max.poll.interval.ms` (300 s). La latencia de un pedido se acerca a la de su llamada más lenta | Obl. | 3 | Test de contexto Spring que verifica `max.poll.records=3` y `max.poll.interval.ms=300000`; WireMock en peor caso sin rebalanceo | 🟡 |
+| RNF-04 | Concurrencia | Paralelismo por particiones (3); dentro de un pedido, como máximo 8 llamadas simultáneas | Obl. | 3 | Pedido de 100 ítems contra WireMock con retraso: nunca más de 8 peticiones en vuelo | 🟡 |
+| RNF-05 | Precisión | Ningún importe pasa por `double`: `BigDecimal` en Jackson y `Decimal128` en MongoDB | Obl. | 2 / 3 | Test de deserialización + test del tipo BSON persistido | 🟡 |
+| RNF-06 | Observabilidad | Logs JSON con esquema común; correlación por `orderId`, `eventId` y `correlationId` (MDC propagado a los *virtual threads*); una línea por transición. Las métricas se **proponen** en el Anexo B y se implementan como opcional | Obl. (logs) / Opc. (métricas) | 0.5 / 3 / 5 | ✅ `timestamp`, `level`, `service`, `message`: `logging_test.go`, `service-json-logger.spec.ts`, `LogSchemaTest`. 🟡 correlación: test de una transición con los tres IDs | 🟡 |
+| RNF-07 | Mantenibilidad | El dominio no depende de Spring, Kafka, MongoDB, HTTP ni de DTOs de `infrastructure`; los mapeos son explícitos | Obl. | 2 | Regla ArchUnit (paquetes y DTOs) | 🟡 |
+| RNF-08 | Mantenibilidad | `clients-api` en TypeScript estricto; el controller no contiene datos ni reglas | Obl. | 1 | `npm run typecheck` (✅ en el esqueleto) + regla de dependencias (el controller no importa datos semilla ni el repositorio) | 🟡 |
+| RNF-09 | Compatibilidad | Sin cambios incompatibles no versionados; OpenAPI generada = commiteada | Obl. | 1 / CI | Job `contracts`: `oasdiff breaking --fail-on ERR` + canarios; `git diff --exit-code contracts/openapi` | 🟡 |
+| RNF-10 | Operabilidad | Despliegue de un comando; *smoke test*; apagado con drenaje acotado y salida 0 | Obl. | 0.5 | ✅ `docker compose up --wait` + `scripts/smoke-test.sh`. 🟡 código de salida verificado de forma automática (hoy, solo manual) | 🟡 |
+| RNF-11 | Portabilidad | Todo corre en contenedores y el build funciona en Linux (CI) y en Windows (desarrollo) | Obl. | 0.5 / CI | Verificado a mano en Windows (2026-12-02); 🟡 build en CI Linux | 🟡 |
+| RNF-12 | Calidad | Tests, lint y typecheck en verde en cada PR; revisión de código y de seguridad antes de integrar | Obl. | CI | Checks obligatorios del ruleset de `main` (RS-18b) | 🟡 |
 
 ---
 
@@ -83,69 +113,87 @@ prueba que lo demuestra. Así se sabe qué probar en cada fase y qué falta.
 
 | ID | Actor | Flujo principal | Postcondición | Requisitos | Prueba |
 |---|---|---|---|---|---|
-| CU-01 Procesar pedido elegible | Productor → `order-processor` | Evento válido → consulta cliente y productos → elegible → calcula → persiste `PENDING` → publica → `PUBLISHED` → commit | `APPROVED` persistido y publicado una vez | RF-01, 04–11 | E2E *happy path* |
-| CU-02 Rechazar pedido no elegible | Productor → `order-processor` | Cliente bloqueado, de otro mercado, o producto inexistente o descontinuado | `REJECTED` con `reason` determinista, publicado, `totals = null` | RF-06, 10, 11 | E2E de rechazo por cada regla |
+| CU-01 Procesar pedido elegible | Productor → `order-processor` | Evento válido → cliente y productos → elegible → cálculo → `PENDING` → publica → `PUBLISHED` → commit | `APPROVED` persistido y publicado una vez | RF-01, 04–11 | E2E *happy path* |
+| CU-02 Rechazar pedido no elegible | Productor → `order-processor` | Cliente inexistente, bloqueado o de otro mercado; producto inexistente, fuera del mercado o descontinuado | `REJECTED` con `reason` determinista, publicado, `totals = null` | RF-06, 10, 11 | E2E, uno por regla |
 | CU-03 Desviar mensaje inválido | Productor → `order-processor` | JSON roto o regla de contrato incumplida | Mensaje original en la DLT `VALIDATION_ERROR`; nada persistido | RF-02, 03, 12 | E2E |
-| CU-04 Reentrega del mismo evento | Kafka (*at-least-once*) | El mismo `eventId` llega otra vez (o dos veces a la vez) | Sin segundo efecto; si estaba `PENDING`, se republica el mismo evento de salida | RF-13 | Concurrencia + E2E |
-| CU-05 Revisión del pedido | Productor | Llega `eventVersion` mayor | El documento se reemplaza; nuevo evento de salida | RF-15, 10, 11 | E2E v1 → v2 |
-| CU-06 Dependencia caída | `order-processor` | `clients-api` o `products-api` responden 5xx/429 o no responden | Tras 3 intentos: `TECHNICAL_FAILURE` + DLT; nunca aprobación parcial | RF-12, RNF-02 | WireMock + fallos simulados en Compose |
-| CU-07 *Replay* desde la DLT | Operador | Reenvía un mensaje de la DLT tras resolver la causa | El mismo evento puede sobrescribir su `TECHNICAL_FAILURE` y terminar en `APPROVED`/`REJECTED` | RF-13, RNF-01 | E2E TF → *replay* → `APPROVED` |
-| CU-08 Consultar producto | `order-processor` → `products-api` | `GET /products/{id}?market=` | 200, 404 con `code` de negocio, 400 o 5xx según el contrato | RF-16 | Handler test |
-| CU-09 Consultar cliente | `order-processor` → `clients-api` | `GET /clients/{id}` | 200, 404 `CLIENT_NOT_FOUND`, 400 o 5xx según el contrato | RF-17 | Supertest |
-| CU-10 Diagnosticar pedido "perdido" | Operador | Runbook del Anexo B: Kafka → lag → DLT → MongoDB → logs | Causa identificada con evidencia | RNF-06 | Ensayo del runbook (fase 4) |
-| CU-11 Desplegar y revertir | Desarrollador / CI | Push a `main` → CI → despliegue → *smoke test*; si falla, vuelve a la versión anterior | Versión sana desplegada | RNF-09, 11 | Pipeline de CD (siguiente fase) |
+| CU-04 Reentrega del mismo evento | Kafka (*at-least-once*) | El mismo `eventId` llega otra vez, o dos veces a la vez | Sin segundo efecto; si estaba `PENDING`, se republica el mismo evento de salida | RF-13 | Concurrencia + E2E |
+| CU-05 Revisión del pedido | Productor | Llega una `eventVersion` mayor | Documento reemplazado y nuevo evento de salida | RF-16 | E2E v1 → v2 |
+| CU-06 Dependencia caída | `order-processor` | 429, 500, 502, 503, 504, timeout o conexión rechazada | Tras 3 intentos: `TECHNICAL_FAILURE` + DLT; nunca aprobación parcial | RF-18, 20, 23 | WireMock + fallos simulados en Compose |
+| CU-07 *Replay* desde la DLT | Operador | Reenvía un mensaje de la DLT tras resolver la causa | El mismo evento sobrescribe su `TECHNICAL_FAILURE` y termina en `APPROVED` o `REJECTED` | RF-17 | E2E TF → *replay* → `APPROVED` |
+| CU-08 Consultar producto | `order-processor` → `products-api` | `GET /products/{id}?market=` | 200, 404 con `code` de negocio, 400 o 5xx según el contrato | RF-24 | Handler test |
+| CU-09 Consultar cliente | `order-processor` → `clients-api` | `GET /clients/{id}` | 200, 404 `CLIENT_NOT_FOUND`, 400 o 5xx según el contrato | RF-25 | Supertest |
+| CU-10 Diagnosticar pedido "perdido" | Operador | Runbook del Anexo B: Kafka → lag → DLT → MongoDB → logs | Causa identificada con evidencia | RNF-06 | Ensayo del runbook (F4) |
+| CU-11 Desplegar y revertir | Desarrollador / CI | Merge a `main` → CI → imagen atestada → despliegue por *digest* → *smoke test*; si falla, vuelve al *digest* anterior | Versión sana desplegada y auditada | RNF-10, 12, RS-18h, 18j | E2E del pipeline con *smoke test* fallido |
 
 ---
 
 ## 5. Casos de abuso
 
-Cada caso describe a un actor malicioso o descuidado, lo que intenta y la defensa que lo neutraliza.
-
-| ID | Abusador | Intención / técnica | Defensa (RS) | Prueba | Estado |
-|---|---|---|---|---|---|
-| CA-01 | Productor comprometido o con un bug | Enviar precios manipulados (`unitPrice` 0 o mínimo) para obtener mercancía casi gratis | **El precio viene del evento y ninguna API lo valida**: riesgo aceptado del diseño del enunciado. Se registra el precio recibido, con trazabilidad (RS-13). En producción: autenticación y ACL del productor (RS-15) y conciliación contra una lista de precios | — | ⚪ riesgo aceptado |
-| CA-02 | Productor | Cantidades o precios desmesurados (`quantity` 2³¹, `unitPrice` 1e400) para desbordar cálculos | Límites de tamaño numérico y de longitud (RS-03); `BigDecimal` sin `double` (RNF-05) | Unitarias del validador con valores extremos | 🟡 F2 |
-| CA-03 | Productor o atacante en la red | Reenviar un evento antiguo (versión menor) para revertir un pedido | Guarda de versión atómica (RS-12) | E2E v2 → v1 | 🟡 F3 |
-| CA-04 | Productor | Publicar otro evento con la misma versión para sobrescribir un resultado | `VERSION_CONFLICT`: el primero gana y el conflicto queda visible en la DLT | Concurrencia + E2E | 🟡 F3 |
-| CA-05 | Productor | Inyección NoSQL mediante identificadores (`{"$gt": ""}`, `$where`) | Patrón de identificadores (RS-01) y consultas tipadas con valores, nunca operadores desde la entrada (RS-02) | Unitarias con IDs maliciosos; test del adaptador | 🟡 F2–3 |
-| CA-06 | Productor | *Path traversal* o SSRF a través del `productId` en la URL (`../admin`, `%2F`, `http://...`) | Patrón de identificadores (RS-01) y construcción de URL con plantilla y codificación (RS-02) | Test del adaptador HTTP con IDs maliciosos | 🟡 F2–3 |
-| CA-07 | Productor | Mensaje gigante o JSON con anidamiento profundo (*JSON bomb*) para agotar memoria | Límite de tamaño de mensaje; límites de Jackson (profundidad, longitud de números y cadenas); máx. 100 ítems (RS-03) | Unitarias del parser con *payloads* límite | 🟡 F2 |
-| CA-08 | Contenedor comprometido en la red | Leer o alterar MongoDB o Kafka directamente | Redes segmentadas (RS-10); en producción, autenticación y ACL (RS-15) | Prueba de aislamiento de red | ✅ (aislamiento) / ⚪ (auth local) |
-| CA-09 | Cliente interno curioso o comprometido | Enumerar clientes y productos por fuerza bruta | Sin datos sensibles en las respuestas (RS-16); en producción, autenticación de servicio y *rate limiting* | — | ⚪ local |
-| CA-10 | Productor | Inyección en logs (CRLF, secuencias de escape en IDs) para falsear líneas | Logs JSON que escapan los valores (RS-06); patrón de identificadores (RS-01) | Test de log con valores maliciosos | 🟡 F2 |
-| CA-11 | Atacante con acceso a la DLT | Publicar un mensaje falso en la DLT para que un operador lo "reprocese" | El *replay* vuelve a pasar por toda la validación (RS-01); en producción, ACL de escritura en la DLT (RS-15) | E2E de *replay* con mensaje inválido | 🟡 F3 |
-| CA-12 | Cliente de las APIs | `X-Correlation-Id` enorme o con caracteres de control | Longitud máxima de 128 y juego de caracteres validado; si no cumple, se reemplaza (RS-01, RS-06) | Unitarias del middleware de correlación | 🟡 F1 |
-| CA-13 | Dependencia lenta (maliciosa o degradada) | Retener los hilos del worker con respuestas muy lentas | Timeouts y presupuesto por pedido (RS-04); semáforo por pedido | WireMock con retrasos | 🟡 F3 |
-| CA-14 | Atacante de cadena de suministro | Imagen base, dependencia o distribución de Maven alterada | Versiones fijadas, checksums estrictos, escaneo de CVE (RS-11) | CI | ✅ parcial / 🟡 CI |
-| CA-15 | Desarrollador descuidado | Commitear un secreto o meter un `.env` en una imagen | gitleaks en CI y *hook*; `.dockerignore` (RS-05) | CI | ✅ parcial / 🟡 CI |
-| CA-16 | Atacante con acceso al runner de CI/CD | Usar el acceso al socket de Docker del runner para controlar el host | Repo privado, sin PRs de forks en el runner propio, runner efímero y dedicado (RS-18) | Configuración del pipeline | 🟡 CI/CD |
+| ID | Abusador | Intención / técnica | Defensa | Prueba | Alc. | Estado |
+|---|---|---|---|---|---|---|
+| CA-01 | Productor comprometido o con un bug | Precios manipulados (`unitPrice` 0 o mínimo) para obtener mercancía casi gratis | **El precio viene del evento y ninguna API lo valida.** Es un riesgo aceptado del diseño del enunciado (§7.3). Se registra con trazabilidad (RS-13); en producción, autenticación y ACL del productor (RS-15) y conciliación contra precios | — | Prod. | ⚪ |
+| CA-02 | Productor | Números desmesurados: `quantity` 2³¹, `unitPrice` `1e999999999` (11 caracteres), 40 dígitos, `-0.0` | RS-03a (sin notación exponencial, precisión y escala acotadas **antes** de operar) y RS-03b (topes de negocio) | Unitarias: cada caso → `VALIDATION_ERROR` en < 50 ms, nunca `UNEXPECTED_ERROR` | Obl. | 🟡 F2 |
+| CA-03 | Productor o atacante con acceso a Kafka | Reenviar una versión antigua para revertir un pedido | Guarda de versión atómica (RS-12) | E2E v2 → v1 | Obl. | 🟡 F4 |
+| CA-04 | Productor | Otro evento con la misma versión para sobrescribir | `VERSION_CONFLICT`: el primero gana y el conflicto queda visible | Concurrencia + E2E | Obl. | 🟡 F3/4 |
+| CA-05 | Productor | Inyección NoSQL con identificadores (`{"$gt": ""}`, `$where`) | RS-01, RS-02 | Unitarias con IDs maliciosos; test del adaptador | Obl. | 🟡 F2/3 |
+| CA-06 | Productor | *Path traversal* o SSRF con el `productId` en la URL (`../admin`, `%2F`, `http://…`) | RS-01, RS-02 | Test del adaptador HTTP con IDs maliciosos | Obl. | 🟡 F2/3 |
+| CA-07 | Productor | Mensaje gigante, anidamiento profundo o claves duplicadas (`"unitPrice":100,"unitPrice":0`) | RS-03a, RS-20 | Unitarias del parser con *payloads* límite y claves duplicadas | Obl. | 🟡 F2 |
+| CA-08 | Contenedor o proceso del host comprometido | Leer o alterar MongoDB o Kafka directamente | RS-10 (red y puertos), RS-15 (producción) | Prueba de aislamiento (RS-10) | Obl. / Prod. | 🟡 |
+| CA-09 | Cliente interno curioso o comprometido | Enumerar clientes y productos | Sin datos sensibles en las respuestas (RS-16); en producción, identidad de servicio y *rate limiting* | — | Prod. | ⚪ |
+| CA-10 | Productor | Inyección en logs (CRLF, secuencias de escape en IDs o en `eventId`) | RS-06 (JSON escapado), RS-01 (patrón **también** en `eventId`, CA-24) | Test de log con valores maliciosos | Obl. | 🟡 F2 |
+| CA-11 | Atacante con escritura en la DLT o en la entrada | Mensaje falso reprocesado por un operador | El *replay* revalida todo (RS-01); herramienta de *replay* auditada (T-28); ACL en producción | E2E de *replay* con mensaje inválido | Obl. | 🟡 F4 |
+| CA-12 | Cliente de las APIs | `X-Correlation-Id` enorme o con caracteres de control | Máx. 128 caracteres y juego de caracteres validado; si no cumple, se reemplaza (RS-01, RS-06) | Unitarias del middleware de correlación | Obl. | 🟡 F1 |
+| CA-13 | Dependencia lenta | Retener al worker con respuestas lentas | RS-04, RS-14, semáforo por pedido | WireMock con retrasos | Obl. | 🟡 F3 |
+| CA-14 | Atacante de cadena de suministro | Imagen base, paquete o distribución alterados | RS-11 | Jobs de CI (RS-11) | Obl. | 🟡 CI |
+| CA-15 | Desarrollador descuidado | Commitear un secreto o meter un `.env` en una imagen | RS-05 | Job `gitleaks` | Obl. | 🟡 CI |
+| CA-16 | Cualquier usuario con escritura en el repo | Push de **cualquier rama** con un workflow `runs-on: self-hosted` para ejecutar código con el socket de Docker (root en el host); envenenar la caché de imágenes del daemon compartido | RS-18a–j | `zizmor`/`actionlint` + *grep* de `self-hosted` fuera de `deploy.yml` | Obl. | 🟡 CI |
+| CA-17 | Productor | Inflar `eventVersion` (2³¹−1 o más) para bloquear el pedido: toda revisión legítima queda `STALE`; desbordamiento al mapear a `int` | RS-03b (`eventVersion ≤ 2³¹−1`, tipo `long`) + alerta por salto de versión | Unitaria en los límites; E2E v = 2³¹−1 seguido de v2 | Obl. | 🟡 F2 |
+| CA-18 | Productor u operador | *Replay* de un TF con *payload* modificado y la misma identidad (`eventId`, `eventVersion`) | T-28: hash del *payload* en el documento TF; si difiere → `VERSION_CONFLICT` | E2E de *replay* alterado | Obl. | 🟡 F3/4 |
+| CA-19 | Productor | Aprovechar cambios de segmento, estado o régimen entre versiones, o provocar un TF para re-evaluar más tarde | Política S9: se evalúa con los datos vigentes al procesar; el *snapshot* guarda segmento, régimen, estados y `evaluatedAt` | E2E: v1 `WHOLESALE` → cambio a `RETAIL` → v2 sin descuento con *snapshot* coherente | Obl. | 🟡 F4 |
+| CA-20 | Productor | Explotar el redondeo con muchas líneas diminutas (impuesto de 0.00 por línea, `unitPrice` 0.004) | RS-03b: escala de `unitPrice` ≤ 2; métrica de pedidos con impuesto 0 y régimen ≠ `EXEMPT` | *Property-based test*: \|Σ redondeado − exacto\| ≤ 0.005 · n; casos 0.01, 0.03, 0.004 | Obl. | 🟡 F2 |
+| CA-21 | Productor | Jugar con el umbral de descuento (20 → 19 entre versiones); duplicar un producto por mayúsculas (`PRD-001` / `prd-001`) | Unicidad con la misma canonicalización que la API (sensible a mayúsculas en ambas, documentado); `eventVersion` en la salida | Unitarias 19/20/21; unicidad con variantes de mayúsculas | Obl. | 🟡 F1/2 |
+| CA-22 | Productor | Asignación masiva: campos extra (`status`, `totals`, `taxRate`, claves `$` o con punto) | DTO cerrado; se persisten solo campos de dominio, nunca el evento crudo (API3:2023) | Unitaria: campos extra → resultado idéntico; ninguna clave `$` en el documento | Obl. | 🟡 F2/3 |
+| CA-23 | Productor | Totales que superan la precisión de `Decimal128` y hacen fallar la persistencia → `UNEXPECTED_ERROR` | RS-03b (topes de `quantity` y `unitPrice`; el total cabe en `Decimal128`) | Unitaria en los límites | Obl. | 🟡 F2 |
+| CA-24 | Productor | `eventId` o `channel` con CRLF o caracteres de control, que llegan a cabeceras HTTP, a la DLT y al MDC | Patrón para `eventId` (identificador o ULID) y `channel` (RS-03b) | Unitaria con `\r\n` → `VALIDATION_ERROR` | Obl. | 🟡 F2 |
 
 ---
 
 ## 6. Requisitos de seguridad
 
-Basados en OWASP ASVS 5.0 y OWASP API Security Top 10 (2023).
+Basados en OWASP ASVS 5.0, OWASP API Security Top 10 (2023) y OWASP Top 10 CI/CD Security Risks.
 
-| ID | Requisito | Referencia | Dónde se aplica | Verificación | Estado |
-|---|---|---|---|---|---|
-| RS-01 | **Validación estricta de entrada** en eventos y APIs: esquema, tipos, rangos, patrón `^[A-Za-z0-9_-]{1,64}$` para identificadores y lista cerrada de valores | ASVS V2 · API3 | Validador de `order-processor`; Huma; `ValidationPipe` | Unitarias por regla | 🟡 F1–2 |
-| RS-02 | **Sin intérpretes alimentados por la entrada**: consultas de MongoDB con valores tipados (nunca operadores u objetos desde el evento); URLs construidas con plantilla y codificación | ASVS V1 · CWE-943 · CWE-918 | Adaptadores MongoDB y HTTP | Tests de adaptador con entradas maliciosas | 🟡 F3 |
-| RS-03 | **Límites de tamaño**: mensaje Kafka ≤ 1 MiB; ≤ 100 ítems; números ≤ 30 caracteres y escala ≤ 4 en `unitPrice` (propuesta a acordar con el dueño del contrato); anidamiento JSON ≤ 20; cabeceras HTTP ≤ 16 KiB | ASVS V2 · API4 | Parser de eventos; servidores HTTP | Unitarias con *payloads* límite | 🟡 F1–2 (cabeceras ✅) |
-| RS-04 | **Timeouts en todo I/O**: HTTP cliente y servidor, MongoDB, productor de Kafka, sondas | ASVS V13 · API4 | Los tres servicios | Configuración + WireMock | ✅ servidores / 🟡 clientes |
-| RS-05 | **Sin secretos en el repositorio ni en las imágenes** | ASVS V13 · CWE-798 | Repo, `.dockerignore`, CI | gitleaks en CI | ✅ `.dockerignore` / 🟡 CI |
-| RS-06 | **Logs seguros**: JSON escapado, sin PII ni secretos, sin *payloads* completos; `correlationId` validado | ASVS V16 · CWE-117 · CWE-532 | Los tres servicios | Tests de formato de log | ✅ formato / 🟡 correlación |
-| RS-07 | **Errores genéricos**: RFC 9457 sin *stack trace* ni detalles internos; nada de esto en la DLT | ASVS V16 · API8 | APIs; publicador de DLT | Tests de handler y de cabeceras DLT | 🟡 F1, F3 |
-| RS-08 | **Cabeceras de seguridad HTTP** y nada que identifique el framework | ASVS V3 · API8 | APIs | e2e de cabeceras | ✅ `clients-api` / 🟡 `products-api` (F1) |
-| RS-09 | **Mínimo privilegio en contenedores**: no root, solo lectura, sin *capabilities*, `no-new-privileges`, límites de CPU/memoria/procesos | CIS Docker · CWE-250 | `docker-compose.yml`, Dockerfiles | `docker inspect` en la revisión de seguridad | ✅ |
-| RS-10 | **Segmentación de red**: solo `order-processor` alcanza Kafka y MongoDB | Defensa en profundidad | `docker-compose.yml` | Prueba de aislamiento | ✅ |
-| RS-11 | **Cadena de suministro**: versiones exactas (y *digests*), lockfiles, checksums estrictos, escaneo de CVE (`osv-scanner`, `govulncheck`, `npm audit`, `dependency-check`) y de imágenes (`trivy`) | ASVS V15 · OWASP A08 | Dockerfiles, CI | CI | ✅ parcial / 🟡 CI |
-| RS-12 | **Integridad de datos**: escrituras condicionales atómicas, guarda de versión, `writeConcern: majority` | ASVS V15 · CWE-362 | Adaptador MongoDB | Concurrencia real | 🟡 F3 |
-| RS-13 | **Trazabilidad**: `eventId`, `orderId`, `correlationId` y transiciones en logs; ubicación original y causa en la DLT | ASVS V16 | `order-processor` | E2E de cabeceras DLT y logs | 🟡 F3–4 |
-| RS-14 | **Disponibilidad**: semáforo por pedido, presupuesto de tiempo, partición bloqueada con alerta en vez de pérdida | API4 | `order-processor` | WireMock y E2E | 🟡 F3–4 |
-| RS-15 | **Autenticación entre componentes** (producción): SASL_SSL o mTLS con ACL por tópico en Kafka; usuarios de mínimo privilegio con TLS en MongoDB; identidad de servicio entre APIs | ASVS V4, V9 · API2 | Infraestructura de producción | — | ⚪ fuera del alcance local (documentado) |
-| RS-16 | **Minimización de datos**: los contratos no exponen datos fiscales identificables, contactos ni costos; se persiste un *snapshot* mínimo del cliente, sin nombre | ASVS V14 · API3 | Contratos, documento persistido | Revisión de contratos | ✅ contratos / 🟡 F3 |
-| RS-17 | **Controles de seguridad en CI**: SAST de dependencias, gitleaks y, cuando existan endpoints de negocio, DAST con OWASP ZAP | OWASP SAMM | CI | Pipeline | 🟡 CI |
-| RS-18 | **Runner de CD seguro**: repo privado, sin ejecución de PRs de forks en el runner propio, runner dedicado y efímero, *token* de registro de vida corta y nunca commiteado | GitHub *hardening guide* | CI/CD | Configuración del repo y del runner | 🟡 CI/CD |
+| ID | Requisito | Referencia | Verificación | Alc. | Fase | Estado |
+|---|---|---|---|---|---|---|
+| RS-01 | **Validación estricta de entrada** en eventos y APIs: tipos, rangos, lista cerrada de valores y patrón `^[A-Za-z0-9_-]{1,64}$` para `orderId`, `clientId` y `productId` (en el contrato vigente) | ASVS V2 · CWE-20 | Unitarias del validador, una por regla | Obl. | 1–2 | 🟡 |
+| RS-02 | **Sin intérpretes alimentados por la entrada**: consultas de MongoDB con valores tipados (nunca operadores u objetos del evento); URLs con plantilla y codificación | ASVS V1 · CWE-943 · CWE-918 | Tests de adaptador con entradas maliciosas | Obl. | 3 | 🟡 |
+| RS-03a | **Límites del parser** (no rompen eventos válidos): mensaje ≤ 1 MiB (`max.partition.fetch.bytes`, `fetch.max.bytes`); `StreamReadConstraints` de Jackson con anidamiento ≤ 20, longitud de número ≤ 30 y de cadena acotada; `BigDecimal` sin notación exponencial, con `precision ≤ 18` comprobada **antes** de operar; cabeceras HTTP ≤ 16 KiB | ASVS V2 · CWE-770 · CWE-400 | Unitarias con `1e999999999`, 40 dígitos, anidamiento 100 → `VALIDATION_ERROR` en < 50 ms | Obl. | 1–2 | ✅ cabeceras (Go 16 KiB, Node por defecto) / 🟡 resto |
+| RS-03b | **Topes de negocio** (cambio **incompatible** para el productor, como S2): escala de `unitPrice` ≤ 2; `quantity ≤ 1 000 000`; `unitPrice ≤ 10⁹`; `eventVersion ≤ 2³¹−1`; patrón para `eventId` y `channel`. Primero se acuerdan y se añaden al JSON Schema, después al validador | ASVS V2 · CWE-1284 | Esquema actualizado + unitarias en los límites | Obl. | 0 → 2 | 🟡 bloqueado: acuerdo con el dueño del contrato |
+| RS-04 | **Timeouts en todo I/O**: servidores HTTP, clientes HTTP, MongoDB, productor de Kafka, sondas | ASVS V13 · CWE-1088 · CWE-400 | Configuración + WireMock | Obl. | 0.5–3 | ✅ servidores Go y Nest / 🟡 Tomcat de `order-processor` (`connection-timeout`, `keep-alive-timeout`) / 🟡 clientes |
+| RS-05 | **Sin secretos en el repositorio ni en las imágenes** | ASVS V13 · CWE-798 | `.dockerignore` + job `gitleaks detect --exit-code 1` | Obl. | 0.5 / CI | ✅ `.dockerignore` / 🟡 CI |
+| RS-06 | **Logs seguros**: JSON escapado; nunca nombre del cliente, identificación fiscal, *payload* completo ni secretos; `correlationId` validado | ASVS V16 · CWE-117 · CWE-532 | Test de formato (✅); test que captura los logs de un flujo E2E y busca los campos prohibidos | Obl. | 0.5 / 4 | 🟡 |
+| RS-07 | **Errores genéricos**: RFC 9457 sin *stack trace*; nada de eso en la DLT | ASVS V16 · CWE-209 | Tests de handler y de cabeceras de la DLT | Obl. | 1 / 3 | 🟡 |
+| RS-08 | **Cabeceras de seguridad HTTP** y nada que identifique el framework, en los **tres** servicios | ASVS V3 · API8:2023 | e2e de cabeceras por servicio | Obl. | 0.5 / 1 | ✅ `clients-api` / 🟡 `products-api`, `order-processor` |
+| RS-09 | **Mínimo privilegio en contenedores**: no root, solo lectura, `cap_drop: ALL`, `no-new-privileges`, límites de CPU, memoria y procesos. Excepciones justificadas: Kafka y MongoDB sin `read_only`; MongoDB arranca como root con 4 *capabilities* (motivo en `docker-compose.yml`) | CIS Docker · CWE-250 | Job de CI: `docker compose config --format json` + `jq` falla si un servicio no cumple y no está en la lista de excepciones; `hadolint` | Obl. | 0.5 / CI | ✅ servicios propios / 🟡 verificación automática |
+| RS-10 | **Aislamiento de red**: entre contenedores, solo `order-processor` alcanza Kafka y MongoDB; la red `data` es `internal` (sin salida); el despliegue de CD no publica Kafka ni MongoDB en el host (los puertos de desarrollo pasan a `docker-compose.override.yml`) | ASVS V13 · CWE-668 | Pruebas de aislamiento en el *smoke test*: desde la red `apps`, `nc -z kafka 9092` y `nc -z mongodb 27017` **fallan**; en el despliegue de CD, `127.0.0.1:27017` no responde | Obl. | 0.5 / CI | ✅ redes separadas / 🟡 `internal`, puertos y prueba |
+| RS-11 | **Cadena de suministro**: versiones exactas, *digests* (`@sha256`) mantenidos por Dependabot o Renovate, lockfiles, checksum de la distribución de Maven (`distributionSha256Sum`) y `-C`, escaneo de CVE y de imágenes | ASVS V15 · OWASP A06/A08:2021 | Jobs: `osv-scanner`, `govulncheck`, `npm audit --omit=dev`, `dependency-check`, `trivy image`; fallan con Crítica/Alta con corrección disponible | Obl. | 0.5 / CI | ✅ versiones exactas, lockfiles, checksum de Maven / 🟡 *digests* y escaneos |
+| RS-12 | **Integridad de datos**: escrituras condicionales atómicas, guarda de versión, `writeConcern: majority` | ASVS V15 · CWE-362 | Concurrencia real contra MongoDB | Obl. | 3 | 🟡 |
+| RS-13 | **Trazabilidad y auditoría**: IDs y transiciones en logs; ubicación original y causa en la DLT; *replay* y despliegues auditados | ASVS V16 · CWE-778 | E2E de cabeceras DLT; log de auditoría del pipeline | Obl. | 3 / 4 / CI | 🟡 |
+| RS-14 | **Disponibilidad**: semáforo por pedido, presupuesto de tiempo; alerta si el lag de una partición no baja en 5 min o si la DLT supera N mensajes/min | API4:2023 | WireMock y E2E; test de la regla de alerta | Obl. (lógica) / Opc. (alertas) | 3 / 5 | 🟡 |
+| RS-15 | **Autenticación y cifrado entre componentes**: SASL_SSL o mTLS con ACL por tópico y por *consumer group* en Kafka; MongoDB con usuarios de mínimo privilegio y TLS; identidad de servicio entre APIs | ASVS V12, V13 · API2:2023 · CWE-306 | — | Prod. | — | ⚪ fuera del alcance local (documentado) |
+| RS-16 | **Minimización de datos**: contratos sin identificación fiscal, contactos ni costos; *snapshot* mínimo del cliente, sin nombre | ASVS V14 · API3:2023 | Regla Spectral que rechaza propiedades `taxId`, `email`, `phone`, `cost` en respuestas y eventos | Obl. | 1 / CI | 🟡 |
+| RS-17 | **Controles de seguridad en CI**: SAST (Semgrep o CodeQL), SCA (RS-11), secretos (RS-05), análisis de workflows (RS-18) y, cuando existan endpoints de negocio, DAST con OWASP ZAP | OWASP SAMM | Jobs obligatorios en el ruleset de `main` | Obl. (SAST, SCA, secretos) / Opc. (DAST) | CI | 🟡 |
+| RS-18a | **El runner propio solo despliega**: build, tests y escaneos en runners alojados por GitHub; el runner propio solo ejecuta `deploy.yml` (`on: push: branches: [main]`, etiqueta única, `environment: production`) | CICD-SEC-4 | CI: ningún workflow fuera de `deploy.yml` usa `self-hosted` (*grep*); `actionlint` + `zizmor` | Obl. | CI | 🟡 |
+| RS-18b | **`main` protegida** (ruleset): PR obligatorio, checks requeridos, sin push directo ni *force-push*; CODEOWNERS en `.github/**`, `contracts/**`, `docker-compose.yml` y `Dockerfile` | CICD-SEC-1 | Configuración del ruleset + push directo rechazado | Obl. | CI | 🟡 |
+| RS-18c | **Supuesto documentado: un único colaborador con escritura.** Si entra otro, *runner group* limitado a `deploy.yml@refs/heads/main`, o agente de despliegue disparado por *webhook* firmado | CICD-SEC-5 | Lista de colaboradores revisada por fase | Obl. | CI | 🟡 |
+| RS-18d | **Runner efímero**: `--ephemeral` (contenedor nuevo por job), sin `network_mode: host`, usuario no root en el contenedor, credenciales del runner no persistentes; el token de registro (vida corta) nunca va al repositorio | CICD-SEC-7 | `docker inspect` del runner; dos jobs seguidos no comparten workspace | Obl. | CI | 🟡 |
+| RS-18e | **Socket de Docker**: montar el socket del host equivale a root. Se documenta como riesgo aceptado en local (ADR del CI/CD) o se usa un daemon dedicado (DinD o *rootless*). Un *socket proxy* sin autorización **no** cuenta como mitigación | CICD-SEC-7 | ADR-004 | Obl. | CI | 🟡 |
+| RS-18f | **Mínimo privilegio del `GITHUB_TOKEN`**: `permissions: {}` por defecto y permisos mínimos por job; permisos del repositorio en *read*; `checkout` con `persist-credentials: false` | CICD-SEC-5 | `zizmor` (`excessive-permissions`) | Obl. | CI | 🟡 |
+| RS-18g | **Acciones seguras**: acciones de terceros fijadas por SHA completo (Dependabot `github-actions`); sin `pull_request_target`; ningún `${{ github.event.* }}` dentro de `run:` (pasar por `env:`) | CICD-SEC-3, 4 | `zizmor` (`unpinned-uses`, `template-injection`, `dangerous-triggers`) | Obl. | CI | 🟡 |
+| RS-18h | **Integridad del artefacto**: la imagen se construye en CI, se publica en GHCR con atestación de procedencia y SBOM; el despliegue usa `@sha256` (nunca `build:` ni `:dev` en el runner) y verifica la atestación antes de `compose up` | CICD-SEC-9 | Un *digest* sin atestación hace fallar el despliegue | Obl. | CI | 🟡 |
+| RS-18i | **Secretos de despliegue** solo como *environment secrets*; nunca en `.env` del runner ni en `environment:` del compose; sin depuración de pasos | CICD-SEC-6 | gitleaks; `docker inspect` sin secretos en `Env` | Obl. | CI | 🟡 |
+| RS-18j | **Despliegue seguro y reversible**: `concurrency` sin cancelación, `timeout-minutes`; *rollback* al *digest* anterior si falla el *smoke test*; registro de quién, qué commit y qué *digest* | CICD-SEC-1 · CWE-778 | E2E del pipeline con *smoke test* fallido → *rollback* | Obl. | CI | 🟡 |
+| RS-19 | **Consumo seguro de APIs**: `order-processor` valida las respuestas de las dependencias (cuerpo ≤ 64 KiB, `Content-Type` estricto, sin seguir redirecciones, enum desconocido = error definitivo) | API10:2023 | WireMock: cuerpo de 10 MB, 302 y enum nuevo → error definitivo | Obl. | 3 | 🟡 |
+| RS-20 | **Deserialización segura**: el listener consume bytes y parsea a un DTO fijo (sin cabeceras de tipo `__TypeId__`, sin `trusted.packages=*`); detección de claves duplicadas y de tokens sobrantes; validación y mapeo desde el **mismo** árbol parseado; el publicador de la DLT descarta las cabeceras entrantes `x-*`, `kafka_*` y `__*` | ASVS V1 · CWE-502 · CWE-436 | Unitarias: `__TypeId__` ajeno y clave duplicada → `VALIDATION_ERROR`; `x-error-category` falso → la DLT lleva solo la propia | Obl. | 2 / 3 | 🟡 |
 
 ---
 
@@ -158,20 +206,30 @@ flowchart LR
     subgraph EXT[Fuera de confianza]
         P[Productor de pedidos]
         D[Consumidores aguas abajo]
+        DEV[Desarrollador / ramas]
     end
-    subgraph DATA[Red data]
-        K1[(orders.created.v1)]
-        K2[(orders.processed.v1)]
-        K3[(orders.processing.dlt)]
-        M[(MongoDB orders)]
+    subgraph GH[GitHub]
+        REPO[Repositorio y workflows]
+        GHR[Runners alojados: build, tests, escaneos]
+        GHCR[(GHCR: imágenes atestadas)]
     end
-    subgraph APPS[Red apps]
-        PA[products-api]
-        CA[clients-api]
+    subgraph HOST[Host local]
+        RUN[Runner propio: solo deploy]
+        DOCKER[Docker daemon]
+        subgraph DATA[Red data]
+            K1[(orders.created.v1)]
+            K2[(orders.processed.v1)]
+            K3[(orders.processing.dlt)]
+            M[(MongoDB)]
+        end
+        subgraph APPS[Red apps]
+            PA[products-api]
+            CA[clients-api]
+        end
+        OP[order-processor]
+        LOG[(Logs json-file)]
     end
-    OP[order-processor]
     OPS[Operador]
-    CI[CI/CD runner]
 
     P -- TB1 --> K1 --> OP
     OP -- TB2 --> PA
@@ -180,61 +238,117 @@ flowchart LR
     OP --> K2 -- TB3 --> D
     OP --> K3
     OPS -- TB4 --> K3
-    CI -- TB5: socket Docker --> OP
+    OPS -- TB4 replay --> K1
+    DEV -- TB6 --> REPO --> GHR --> GHCR
+    REPO -- TB6 --> RUN
+    GHCR --> RUN
+    RUN -- TB5 socket --> DOCKER
+    OPS -- TB7 puertos 127.0.0.1 --> K1
+    OPS -- TB7 --> M
+    OP --> LOG
 ```
+
+`DOCKER` controla todos los contenedores y el host.
 
 | Límite | Qué cruza | Riesgo principal |
 |---|---|---|
-| TB1 Productor → Kafka | Eventos de pedido | Entrada no confiable: manipulación, inyección, desbordamiento |
-| TB2 `order-processor` → APIs | Consultas HTTP | Fallos y latencia de la dependencia; SSRF a través del identificador |
-| TB3 Kafka → consumidores | Resultados | Duplicados (*at-least-once*); exposición de datos |
-| TB4 Operador → DLT / *replay* | Reprocesamientos | Mensajes falsos o reprocesados sin validar |
-| TB5 CI/CD → Docker | Imágenes y despliegue | Control total del host a través del socket |
+| TB1 Productor → Kafka | Eventos de pedido | Entrada no confiable: manipulación, inyección, desbordamiento, deserialización |
+| TB2 `order-processor` → APIs | Consultas HTTP | Fallos y latencia; SSRF a través del identificador; respuestas maliciosas |
+| TB3 Kafka → consumidores | Resultados | Duplicados (*at-least-once*); resultados falsos si otro puede escribir |
+| TB4 Operador → DLT, entrada | *Replay* | Mensajes falsos o alterados, sin auditoría |
+| TB5 Runner → Docker | Despliegue | El socket da control total del host |
+| TB6 Desarrollador → repo → runner | Código de workflows | Cualquier rama con un workflow ejecuta código en el runner propio |
+| TB7 Host → puertos publicados | Kafka y MongoDB sin autenticación | Cualquier proceso del host lee o escribe tópicos, offsets y la base |
 
-### 7.2 Matriz de amenazas
+### 7.2 Metodología de riesgo
 
-Riesgo = probabilidad × impacto (B, M, A). El riesgo se evalúa **con** las mitigaciones planificadas.
+- **Probabilidad (P)** e **impacto (I)** en B (bajo), M (medio), A (alto). El impacto C (crítico) se reserva para
+  el compromiso del host o de todos los datos.
+- **Inherente** = P × I sin mitigación, con esta matriz:
 
-| ID | Elemento | STRIDE | Amenaza | Prob. | Impacto | Riesgo | Mitigación | Verificación | Estado |
-|---|---|---|---|---|---|---|---|---|---|
-| T-01 | `orders.created.v1` | **S**poofing | Un productor no autorizado publica pedidos | M | A | **A** local / M prod | RS-15 (ACL de escritura por tópico en producción); en local, límite de confianza documentado | — | ⚪ local |
-| T-02 | Evento de entrada | **T**ampering | Precios o cantidades manipulados (CA-01, CA-02) | M | A | **A** | RS-01, RS-03; el precio del evento es un riesgo aceptado del diseño | Unitarias del validador | 🟡 F2 / ⚪ precio |
-| T-03 | Evento de entrada | **T**ampering | Inyección NoSQL o *path traversal* a través de identificadores (CA-05, CA-06) | M | A | M | RS-01, RS-02 | Tests de adaptadores | 🟡 F2–3 |
-| T-04 | Evento de entrada | **D**enial of service | Mensajes gigantes, *JSON bomb*, 10⁴ ítems (CA-07) | M | M | M | RS-03, RNF-04 | Unitarias con *payloads* límite | 🟡 F2 |
-| T-05 | `order-processor` | **T**ampering | Reentrega, versión vieja o misma versión sobrescriben el resultado (CA-03, CA-04) | A | A | M | RS-12 (escritura condicional, guarda de versión) | Concurrencia real + E2E | 🟡 F3 |
-| T-06 | `order-processor` | **R**epudiation | No poder demostrar qué evento produjo un resultado ni por qué se rechazó | M | M | B | RS-13: `eventId`, `sourceEventId`, `reason`, *snapshot*, logs por transición | E2E y logs | 🟡 F3–4 |
-| T-07 | `order-processor` → APIs | **D**enial of service | Una dependencia lenta o caída retiene el worker (CA-13) | A | M | M | RS-04, RS-14: timeouts, presupuesto, semáforo, reintentos acotados | WireMock con retrasos | 🟡 F3 |
-| T-08 | `order-processor` | **D**enial of service | Avalancha a la DLT durante la caída de una API | M | M | M | Alertas por tasa de DLT; propuesta de pausar el consumo (opcional) | Métricas (F4) | 🟡 F4 |
-| T-09 | `products-api` / `clients-api` | **S**poofing | Un contenedor se hace pasar por una API (sin identidad de servicio) | B | A | M | RS-10 (redes); RS-15 (mTLS en producción) | Aislamiento de red | ✅ red / ⚪ mTLS |
-| T-10 | APIs | **I**nformation disclosure | Errores con *stack traces*, cabeceras que revelan el framework, datos fiscales en la respuesta | M | M | B | RS-07, RS-08, RS-16 | e2e de cabeceras; tests de errores | ✅ parcial / 🟡 F1 |
-| T-11 | APIs | **D**enial of service | *Slowloris*, cabeceras enormes, peticiones lentas | M | M | B | RS-03, RS-04 (timeouts de servidor, `MaxHeaderBytes`) | Configuración revisada | ✅ |
-| T-12 | MongoDB | **T**ampering / **I**nfo disclosure | Acceso directo sin credenciales desde un contenedor comprometido (CA-08) | B | A | M local | RS-10 (solo `order-processor` en la red `data`); RS-15 en producción | Aislamiento de red | ✅ / ⚪ auth |
-| T-13 | MongoDB | **T**ampering | Pérdida de una escritura confirmada en un *failover* (evento sin pedido) | B | A | B | RS-12: `writeConcern: majority` | Configuración + test | 🟡 F3 |
-| T-14 | Kafka (salida y DLT) | **I**nformation disclosure | La DLT guarda *payloads* originales con datos comerciales | M | M | M | Retención de 14 días; ACL de lectura en producción; sin PII en cabeceras (RS-06, RS-15) | Revisión del contrato de DLT | ✅ retención / ⚪ ACL |
-| T-15 | DLT / *replay* | **T**ampering | Mensaje falso inyectado en la DLT y reprocesado (CA-11) | B | A | M | El *replay* revalida todo (RS-01); ACL de escritura (RS-15) | E2E de *replay* | 🟡 F3 |
-| T-16 | Logs | **T**ampering / **I**nfo disclosure | Inyección en logs (CA-10, CA-12); secretos o PII en logs | M | M | B | RS-06 | Tests de formato y de correlación | ✅ formato / 🟡 F1 |
-| T-17 | Contenedores | **E**levation of privilege | Escapar o escalar desde un contenedor comprometido | B | A | B | RS-09 (no root, `cap_drop`, solo lectura, `no-new-privileges`, `/tmp` sin ejecución) | `docker inspect` en revisión | ✅ |
-| T-18 | Imágenes y dependencias | **T**ampering | Imagen, paquete o distribución alterados (CA-14) | B | A | M | RS-11 | CI con escaneo | ✅ parcial / 🟡 CI |
-| T-19 | Repositorio | **I**nformation disclosure | Secretos commiteados o empaquetados en imágenes (CA-15) | M | A | M | RS-05 | gitleaks en CI | ✅ parcial / 🟡 CI |
-| T-20 | Runner de CI/CD | **E**levation of privilege | El socket de Docker del runner da control del host (CA-16) | B | A | M | RS-18 | Configuración del runner | 🟡 CI/CD |
-| T-21 | Contratos | **T**ampering | Un cambio incompatible llega a producción y rompe a los consumidores | M | A | M | RNF-08 (`oasdiff --fail-on ERR`, *drift check*, CODEOWNERS) | CI | 🟡 CI |
+| P \ I | B | M | A | C |
+|---|---|---|---|---|
+| **B** | B | B | M | A |
+| **M** | B | M | A | A |
+| **A** | M | A | A | C |
 
-### 7.3 Riesgos aceptados
+- **Residual** = el mismo cálculo con la probabilidad reducida por las mitigaciones **planificadas** y
+  verificadas. Si la mitigación no está ✅, el residual vale solo como objetivo.
 
-| Riesgo | Motivo | Condición para revisarlo |
-|---|---|---|
-| Sin autenticación ni TLS entre componentes en local (T-01, T-09, T-12, T-14) | Entorno local de simulación; límite de confianza documentado y red segmentada | Cualquier despliegue fuera de la máquina local |
-| El precio unitario viene del productor y no se contrasta con un catálogo de precios (T-02, CA-01) | El enunciado no define una fuente de precios; `products-api` no expone precios | Si negocio exige integridad de precios: contrato de precios por mercado y conciliación |
-| Spring Boot 3.5 sin soporte *open source* | Restricción del enunciado ([notas de implementación](implementation-notes.md#5-riesgos-residuales)) | Al cerrar la prueba o antes de cualquier uso productivo |
+### 7.3 Matriz de amenazas
+
+| ID | Elemento | STRIDE | Amenaza | P | I | Inh. | Mitigación | Res. | Verificación | Alc. | Estado |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| T-01 | `orders.created.v1` | S | Un productor no autorizado publica pedidos | M | A | A | RS-15 (ACL de escritura); en local, límite de confianza documentado | A local / M prod | — | Prod. | ⚪ local |
+| T-02 | Evento de entrada | T | Precios manipulados (CA-01) | M | A | A | Riesgo aceptado (§7.4) + trazabilidad | A | — | Prod. | ⚪ |
+| T-03 | Evento de entrada | T | Cantidades, exponentes o versiones desmesurados (CA-02, CA-17, CA-23) | M | A | A | RS-03a, RS-03b | B | Unitarias en los límites | Obl. | 🟡 F2 |
+| T-04 | Evento de entrada | T | Inyección NoSQL, *path traversal* o SSRF por identificadores (CA-05, CA-06) | M | A | A | RS-01, RS-02 | B | Tests de adaptadores | Obl. | 🟡 F2/3 |
+| T-05 | Evento de entrada | D | Mensajes gigantes, *JSON bomb*, 10⁴ ítems (CA-07) | M | M | M | RS-03a | B | Unitarias con *payloads* límite | Obl. | 🟡 F2 |
+| T-06 | `order-processor` | T | Reentrega, versión vieja o misma versión sobrescriben el resultado (CA-03, CA-04) | A | A | A | RS-12 | B | Concurrencia real + E2E | Obl. | 🟡 F3/4 |
+| T-07 | `order-processor` | R | No poder demostrar qué evento produjo un resultado ni por qué se rechazó | M | M | M | RS-13: `eventId`, `sourceEventId`, `reason`, *snapshot*, logs por transición | B | E2E y logs | Obl. | 🟡 F3/4 |
+| T-08 | `order-processor` → APIs | D | Una dependencia lenta o caída retiene al worker (CA-13) | A | M | A | RS-04, RS-14, semáforo | B | WireMock con retrasos | Obl. | 🟡 F3 |
+| T-09 | `order-processor` | D | Avalancha a la DLT durante la caída de una API | M | M | M | Alerta por tasa de DLT; pausar el consumo (opcional) | M | Regla de alerta (F5) | Opc. | 🟡 F5 |
+| T-10 | APIs | S | Un contenedor se hace pasar por una API (sin identidad de servicio) | B | A | M | RS-10 (redes); RS-15 (mTLS) | B | Prueba de aislamiento | Obl. / Prod. | 🟡 / ⚪ mTLS |
+| T-11 | APIs | I | *Stack traces*, cabeceras que revelan el framework o datos fiscales en respuestas | M | M | M | RS-07, RS-08, RS-16 | B | e2e de cabeceras y de errores | Obl. | 🟡 (✅ solo `clients-api`) |
+| T-12 | Servidores HTTP (los tres) | D | *Slowloris*, cabeceras enormes, peticiones lentas | M | M | M | RS-03a, RS-04 | B | Configuración revisada | Obl. | 🟡 (✅ Go y Nest; Tomcat pendiente) |
+| T-13 | MongoDB | T / I | Acceso directo sin credenciales desde un contenedor o un proceso del host (CA-08, TB7) | M | A | A | RS-10 (red `data`, sin puertos en CD), RS-15 | B | Prueba de aislamiento | Obl. / Prod. | 🟡 |
+| T-14 | MongoDB | T | Pérdida de una escritura confirmada en un *failover* (evento sin pedido) | B | A | M | RS-12: `writeConcern: majority` | B | Configuración + test | Obl. | 🟡 F3 |
+| T-15 | Kafka (salida y DLT) | I | La DLT guarda *payloads* originales con datos comerciales; lectura por cualquiera con acceso a Kafka | M | M | M | Retención de 14 días; sin puertos de host en CD (RS-10); ACL de lectura (RS-15) | B | Configuración de tópicos | Obl. / Prod. | ✅ retención / 🟡 |
+| T-16 | DLT / *replay* | T | Mensaje falso inyectado y reprocesado (CA-11) | M | A | A | RS-01 en el *replay*; ACL de escritura (RS-15) | M | E2E de *replay* inválido | Obl. | 🟡 F4 |
+| T-17 | Logs | T / I | Inyección en logs (CA-10, CA-12, CA-24); PII o secretos en logs | M | M | M | RS-06, RS-03b (patrón de `eventId`) | B | Tests de formato y de campos prohibidos | Obl. | 🟡 (✅ formato) |
+| T-18 | Contenedores | E | Escapar o escalar desde un contenedor comprometido | B | A | M | RS-09 | B | Job `jq` + `hadolint` | Obl. | 🟡 (✅ servicios propios) |
+| T-19 | Imágenes y dependencias | T | Imagen, paquete o distribución alterados (CA-14) | M | A | A | RS-11 | B | Jobs de escaneo | Obl. | 🟡 CI |
+| T-20 | Repositorio | I | Secretos commiteados o empaquetados (CA-15) | M | A | A | RS-05 | B | Job `gitleaks` | Obl. | 🟡 CI |
+| T-21 | Contratos | T | Un cambio incompatible llega a producción | M | A | A | RNF-09 + CODEOWNERS | B | Job `contracts` | Obl. | 🟡 CI |
+| T-22 | *Consumer group* | S / T | Un cliente con acceso a Kafka se une al `group.id`, resetea o confirma offsets: pedidos saltados o repetidos (TB7) | M | A | A | Sin puerto 9094 en CD (RS-10); en producción, ACL sobre el grupo y alerta por salto de offset sin procesamiento | M local / B prod | Prueba de aislamiento; regla de alerta | Obl. / Prod. | 🟡 |
+| T-23 | `orders.processed.v1` | S | Un tercero publica un `APPROVED` falso | M | A | A | ACL de escritura solo para `order-processor` (RS-15); consumidores verifican contra la fuente si exigen no repudio | M local | — | Prod. | ⚪ local |
+| T-24 | Cabeceras Kafka de entrada | T / E | `__TypeId__` para forzar la clase destino (CWE-502); cabeceras `x-*` falsas copiadas a la DLT para engañar al operador | M | A | A | RS-20 | B | Unitarias de RS-20 | Obl. | 🟡 F2/3 |
+| T-25 | Parser de eventos | T | Claves JSON duplicadas: el validador ve un valor y el mapeo otro (CWE-436) | M | A | A | RS-20 | B | Unitaria de clave duplicada | Obl. | 🟡 F2 |
+| T-26 | Parser / cálculo | D | `1e999999999` agota CPU o memoria; con `ExitOnOutOfMemoryError` el proceso muere antes de la DLT y entra en bucle: partición bloqueada | M | A | A | RS-03a (sin exponente, precisión comprobada antes de operar) | B | Unitaria en < 50 ms | Obl. | 🟡 F2 |
+| T-27 | `order-processor` | D | Un mensaje envenenado clasificado como transitorio bloquea la partición sin alerta | B | A | M | Lista cerrada de excepciones transitorias (propuesta §6); alerta de lag | B | Test de clasificación | Obl. | 🟡 F3 |
+| T-28 | DLT / *replay* | T / R | *Replay* de un TF con *payload* alterado y la misma identidad; sin registro de quién lo hizo (CA-18) | M | A | A | Hash del *payload* en el documento TF (distinto → `VERSION_CONFLICT`); *replay* solo con herramienta que no edita y añade `x-replayed-by`, con log de auditoría | B | E2E de *replay* alterado | Obl. | 🟡 F3/4 |
+| T-29 | Kafka (todos los tópicos) | D / T | `CreateTime` del productor muy en el futuro o en el pasado: retención alterada o métricas negativas | B | M | B | `message.timestamp.type=LogAppendTime` o límites `message.timestamp.*.max.ms` en los tópicos | B | Configuración en `create-topics.sh` | Obl. | 🟡 CI |
+| T-30 | Logs (`json-file`) | R | Una avalancha de mensajes inválidos rota los logs y borra la evidencia; acciones del operador sin rastro | M | M | M | Muestreo de logs repetidos; logs fuera del host (opcional); auditoría de *replay* y despliegue | B | Prueba con inválidos: la evidencia de un pedido sobrevive | Obl. / Opc. | 🟡 F4 |
+| T-31 | *Actuator* y métricas | I / D | Exponer `env`, `heapdump` o métricas con etiquetas de `orderId` o `clientId` (fuga y cardinalidad) | M | M | M | Exposición en lista cerrada; puerto de gestión separado y sin publicar; etiquetas sin IDs | B | `GET /env` → 404 (✅ en `HealthEndpointTest`); test de etiquetas al añadir métricas | Obl. | ✅ hoy / 🟡 F5 |
+| T-32 | Contratos / CI | T | Un PR "relaja" la validación sin romper la compatibilidad (quita `pattern` o `maxItems`): `oasdiff` no lo detecta | M | A | A | CODEOWNERS en `contracts/**` y `.github/**`; test de invariantes de seguridad del esquema | B | Job de contratos | Obl. | 🟡 CI |
+| T-33 | Pipeline CI/CD | T | Imagen alterada entre *build* y *deploy* (otra rama construye la misma etiqueta en el daemon compartido) | M | A | A | RS-18h (despliegue por *digest* atestado, sin `build:` en el runner) | B | Despliegue con *digest* sin atestar → falla | Obl. | 🟡 CI |
+| T-34 | Pipeline CI/CD | E / I | Workflow de **cualquier rama** en el runner propio con el socket de Docker (root en el host); `GITHUB_TOKEN` amplio; inyección de scripts (CA-16) | M | C | A | RS-18a–j | M | `zizmor`, `actionlint`, ruleset | Obl. | 🟡 CI |
+
+### 7.4 Riesgos aceptados
+
+| Riesgo | Motivo | Responsable | Revisión |
+|---|---|---|---|
+| Sin autenticación ni TLS entre componentes en local (T-01, T-10, T-13, T-15, T-22, T-23) | Entorno local de simulación; red segmentada y límite de confianza documentado | Tech Lead | Antes de cualquier despliegue fuera de la máquina local (**no** cuenta para la definición de terminado productiva) |
+| El precio unitario viene del productor y no se contrasta con un catálogo de precios (T-02, CA-01) | El enunciado no define una fuente de precios; `products-api` no expone precios | Tech Lead + dueño de negocio | En la defensa de la prueba; si negocio exige integridad de precios, contrato de precios por mercado |
+| Spring Boot 3.5 sin soporte *open source* desde el 2026-06-30 | Restricción del enunciado ([notas de implementación](implementation-notes.md#5-riesgos-residuales)) | Tech Lead | Al cerrar la prueba |
+| Socket de Docker del host en el runner propio (T-34) si no se usa un daemon dedicado | Entorno local con un único colaborador (RS-18c) | Tech Lead | Al decidir ADR-004 o si entra otro colaborador |
 
 ---
 
-## 8. Cómo se usa este documento
+## 8. Entregables del enunciado (PDF §15–16)
+
+| ID | Entregable | Evidencia | Estado |
+|---|---|---|---|
+| E-01 | Los tres servicios, configuración externalizada | Código + variables documentadas en el README | 🟡 (✅ esqueleto) |
+| E-02 | Índices e inicialización idempotente de MongoDB | Inicializador + test (Anexo A de la propuesta) | 🟡 F3 |
+| E-03 | Datos semilla y mecanismo de simulación de fallos | RF-24, RF-25, RF-27 | 🟡 F1 |
+| E-04 | `docker-compose.yml` | ✅ | ✅ |
+| E-05 | README: requisitos, ejecución, pruebas, evento de ejemplo, verificación de MongoDB y de la salida, variables, limitaciones | README | 🟡 (falta el evento de ejemplo y la verificación de la salida) |
+| E-06 | Uso de herramientas de IA (PDF §16) | Sección del README | 🟡 cierre |
+| E-07 | `architecture-proposal.md`, `technical-leadership.md`, ADRs (≥ 2) | `docs/` | ✅ |
+| E-08 | `implementation-notes.md` | `docs/` (registro vivo) | 🟡 cierre |
+| E-09 | Historial de Git que muestra la evolución | Commits pequeños por fase | ✅ (continuo) |
+
+---
+
+## 9. Cómo se usa este documento
 
 1. **Antes de una fase:** se filtran las filas 🟡 de esa fase; son los criterios de aceptación y las pruebas a escribir.
-2. **En el PR:** la descripción enumera los identificadores que cubre (`RF-06, RS-01, T-03`) y la fila pasa a ✅ con
-   el nombre real de la prueba.
-3. **En la revisión de seguridad:** se contrasta el diff con la matriz §7.2. Una amenaza nueva añade una fila
-   `T-xx`, no un comentario suelto.
-4. **Al cerrar la prueba:** las filas que sigan en 🟡 o ⚪ van a "Funcionalidades no terminadas" y "Riesgos
-   residuales" de las [notas de implementación](implementation-notes.md).
+2. **En el PR:** la descripción enumera los identificadores que cubre (por ejemplo `RF-06, RS-01, T-04`). Cada fila
+   pasa a ✅ con el nombre real de la prueba.
+3. **En la revisión de seguridad:** se contrasta el diff con §7.3. Una amenaza nueva añade una fila `T-xx`.
+4. **Definición de terminado de la prueba técnica:** ninguna fila de alcance **Obl.** en 🟡. Las ⚪ solo valen con
+   motivo y responsable en §7.4.
+5. **Definición de terminado productiva:** además, ninguna fila **Prod.** en ⚪ "local".
+6. **Al cerrar:** las filas que sigan abiertas pasan a "Funcionalidades no terminadas" y "Riesgos residuales" de
+   las [notas de implementación](implementation-notes.md).
