@@ -1,4 +1,5 @@
-import { HealthController, HEALTH_STATUS_UP } from './health.controller';
+import { HEALTH_STATUS_UP } from './health-response.dto';
+import { HealthController } from './health.controller';
 
 describe('HealthController', () => {
   it('reports the service as UP', () => {

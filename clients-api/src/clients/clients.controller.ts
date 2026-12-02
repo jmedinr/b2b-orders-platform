@@ -1,4 +1,5 @@
 import { Controller, Get, Param, UseFilters } from '@nestjs/common';
+import { ApiGetClient } from './clients.api-docs';
 import { ClientNotFoundFilter } from './client-not-found.filter';
 import { ClientsService } from './clients.service';
 import { ClientResponseDto } from './dto/client-response.dto';
@@ -11,6 +12,7 @@ export class ClientsController {
   constructor(private readonly service: ClientsService) {}
 
   @Get(':clientId')
+  @ApiGetClient()
   async getClient(
     @Param() params: GetClientParamsDto,
   ): Promise<ClientResponseDto> {

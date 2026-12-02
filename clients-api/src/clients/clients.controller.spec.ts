@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ClientNotFoundError } from './client';
 import { ClientsController } from './clients.controller';
 import { ClientsService } from './clients.service';
@@ -28,5 +30,17 @@ describe('ClientsController', () => {
     await expect(
       new ClientsController(service).getClient({ clientId: 'CLI-0' }),
     ).rejects.toBeInstanceOf(ClientNotFoundError);
+  });
+});
+
+describe('ClientsController dependency rule (RNF-08)', () => {
+  it('does not import the repository or the seed data', () => {
+    const source = readFileSync(
+      join(__dirname, 'clients.controller.ts'),
+      'utf8',
+    );
+    const imports = source.match(/from '[^']+'/g) ?? [];
+
+    expect(imports.filter((line) => /repository|seed/i.test(line))).toEqual([]);
   });
 });

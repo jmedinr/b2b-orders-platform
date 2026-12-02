@@ -90,7 +90,7 @@ describe('GET /clients/:clientId (e2e)', () => {
         instance: '/clients/CLI-00000',
         code: 'CLIENT_NOT_FOUND',
       });
-      expect(new Date(bodyOf(response).timestamp).toISOString()).toBe(
+      expect(new Date(String(bodyOf(response).timestamp)).toISOString()).toBe(
         bodyOf(response).timestamp,
       );
     });

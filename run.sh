@@ -71,8 +71,9 @@ cmd_test() {
     -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 ./...'
   echo "== clients-api (NestJS): typecheck, lint, unit and endpoint tests"
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
-  docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -w /src "$NODE_IMAGE" \
-    sh -c 'npm ci --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
+  # contracts/ is mounted read-only next to /src, where the tests expect it (../contracts, as in the repository).
+  docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -v "${root}/contracts:/contracts:ro" \
+    -w /src "$NODE_IMAGE" sh -c 'npm ci --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
   echo "== order-processor (Java): build and tests"
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
   docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
@@ -84,15 +85,26 @@ cmd_test() {
 # change travels in the same PR as the code (ADR-003). Written to a temporary file first, so a failed export
 # never truncates the committed contract.
 cmd_openapi() {
-  local root out; root="$(host_dir .)"
-  out="contracts/openapi/products-api.yaml"
-  if ! docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
-    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi > "${out}.tmp"; then
+  local root; root="$(host_dir .)"
+  export_spec products-api contracts/openapi/products-api.yaml \
+    docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi
+  # npm's own output goes to stderr: stdout must contain only the specification.
+  export_spec clients-api contracts/openapi/clients-api.yaml \
+    docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -w /src "$NODE_IMAGE" \
+    sh -c 'npm ci --no-audit --no-fund --loglevel=error >&2 && npm run -s openapi:export'
+  echo "== Review the changes with: git diff contracts/openapi"
+}
+
+# export_spec <service> <output file> <command...>: the command prints the specification on stdout.
+export_spec() {
+  local service="$1" out="$2"; shift 2
+  if ! "$@" > "${out}.tmp"; then
     rm -f "${out}.tmp"   # never leave a partial file that could be committed by mistake
-    die "OpenAPI export of products-api failed"
+    die "OpenAPI export of ${service} failed"
   fi
   mv "${out}.tmp" "$out"
-  echo "== Exported ${out}. Review it with: git diff contracts/openapi"
+  echo "== Exported ${out}"
 }
 
 cmd_staging() {
