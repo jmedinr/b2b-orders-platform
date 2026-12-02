@@ -99,7 +99,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: e2e/package-lock.json
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Typecheck (strict)
         run: npm run typecheck
       - name: Lint (zero warnings)
@@ -200,7 +200,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
           run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
-          scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
+          scripts/lib/fault-gate.sh scripts/test-fault-gate.sh scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
 
   # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
   # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
@@ -215,10 +215,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Staging (build from git archive, deploy, smoke test, mark verified)
+      - name: Fault-injection gate (real containers, true / false / absent)
+        run: sh scripts/test-fault-gate.sh
+      - name: Staging (build from git archive, deploy, smoke test; deployment does not mark)
         run: ./run.sh staging
-      - name: QA end-to-end (staging)
-        # Separate from the deployment: the suite runs against the stack that just passed its smoke test.
+      - name: QA end-to-end (staging), marks the version as verified only if it passes
+        # Separate from the deployment: the suite runs against the stack that just passed its smoke test, and the
+        # staging-verified mark that production requires is written here, not by the deployment.
         run: ./run.sh e2e staging
       - name: Free staging (one stack at a time on the runner)
         run: ./run.sh down staging
