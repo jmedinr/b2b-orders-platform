@@ -31,6 +31,8 @@ case "$TARGET" in
   production)
     export COMPOSE_PROJECT_NAME="b2b-orders-production"
     export PRODUCTS_API_HOST_PORT=8081 CLIENTS_API_HOST_PORT=8082 ORDER_PROCESSOR_HOST_PORT=8080
+    # Never simulate failures in production, whatever the shell or .env says (an exported value wins over .env).
+    export FAULT_INJECTION_ENABLED=false
     RUN_SMOKE_TEST=false ;;
   *) echo "unknown target '$TARGET' (staging|production)" >&2; exit 2 ;;
 esac

@@ -70,7 +70,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           httpapi.NewRouter(logger, product.NewService(memory.NewSeeded())),
+		Handler:           newHandler(cfg, logger),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -104,6 +104,15 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("server stopped")
 	return nil
+}
+
+func newHandler(cfg config.Config, logger *slog.Logger) http.Handler {
+	var opts []httpapi.Option
+	if cfg.FaultInjection {
+		logger.Warn("fault injection enabled: special product ids simulate failures (never in production)")
+		opts = append(opts, httpapi.WithFaultInjection())
+	}
+	return httpapi.NewRouter(logger, product.NewService(memory.NewSeeded()), opts...)
 }
 
 // printOpenAPI writes the specification to stdout; it needs no configuration and starts no server.

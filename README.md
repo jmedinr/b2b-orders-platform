@@ -108,7 +108,7 @@ clients-api ──healthy──────────────────�
 
 | Servicio | URL desde el host | Imagen | Estado |
 |---|---|---|---|
-| `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
+| `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
 | `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | Esqueleto: solo *healthcheck* |
 | `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
 
@@ -215,6 +215,33 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
+| `products-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up` |
+
+### Probar las APIs
+
+Con el entorno de desarrollo levantado (`./run.sh up`):
+
+```sh
+curl -i "http://127.0.0.1:28081/products/PRD-001?market=MX"   # 200
+curl -i "http://127.0.0.1:28081/products/PRD-011?market=MX"   # 404 PRODUCT_NOT_AVAILABLE_IN_MARKET (solo se vende en PE)
+curl -i "http://127.0.0.1:28081/products/PRD-999?market=MX"   # 404 PRODUCT_NOT_FOUND
+curl -i "http://127.0.0.1:28081/products/PRD-001?market=US"   # 400 INVALID_PARAMETER
+curl -s  "http://127.0.0.1:28081/openapi.json"                # especificación generada desde el código
+```
+
+Los errores siguen RFC 9457 (`application/problem+json`) con `code`, `correlationId` y `timestamp`
+([estándar común](contracts/openapi/common/problem.yaml)). Si envías `X-Correlation-Id`, vuelve en la respuesta y en
+los logs; si no, se genera uno. Los datos semilla (12 productos en MX, CO y PE) están en
+[`seed.go`](products-api/internal/storage/memory/seed.go). Los identificadores distinguen mayúsculas.
+
+**Simulación de fallos** (RF-27), con `FAULT_INJECTION_ENABLED=true`:
+
+| Identificador | Respuesta | Tipo de fallo para `order-processor` |
+|---|---|---|
+| `PRD-FAIL-503` | 503 con `Retry-After: 1` | Transitorio |
+| `PRD-SLOW` | 200 tras 3 s (más que el *read timeout* de 1.5 s) | Transitorio |
+| `PRD-FAIL-404-RAW` | 404 de texto plano, sin `code` del contrato | Definitivo |
+| `PRD-FAIL-ENUM` | 200 con `taxCategory: LUXURY`, fuera del contrato | Definitivo |
 
 ## Pruebas
 

@@ -32,14 +32,23 @@ Compatibility: additive, optional fields keep v1. Incompatible changes ship as /
 `
 
 // NewRouter wires every route of the service and its middleware.
-func NewRouter(logger *slog.Logger, products ProductGetter) http.Handler {
+func NewRouter(logger *slog.Logger, products ProductGetter, opts ...Option) http.Handler {
+	var options routerOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	mux := http.NewServeMux()
 	api := humago.New(mux, newConfig())
 	registerHealth(api)
 	registerProducts(api, products, logger)
+
+	var handler http.Handler = mux
+	if options.faultInjection {
+		handler = withFaults(logger, slowFaultDelay, handler)
+	}
 	// Correlation first, so every log line and problem carries it; recover innermost, so the access log
 	// records a recovered panic as the 500 it became.
-	return withCorrelation(withAccessLog(logger, withRecover(logger, mux)))
+	return withCorrelation(withAccessLog(logger, withRecover(logger, handler)))
 }
 
 // NewAPI builds the API without serving it: used to export the specification (ADR-003).
