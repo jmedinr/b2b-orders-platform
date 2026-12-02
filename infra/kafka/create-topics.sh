@@ -8,6 +8,9 @@ PARTITIONS="${TOPIC_PARTITIONS:-3}"
 REPLICATION="${TOPIC_REPLICATION_FACTOR:-1}"
 TOPICS_BIN=/opt/kafka/bin/kafka-topics.sh
 
+SEVEN_DAYS_MS=604800000
+FOURTEEN_DAYS_MS=1209600000   # DLT keeps messages longer: replay needs time for diagnosis
+
 create_topic() {
   name="$1"
   retention_ms="$2"
@@ -16,12 +19,25 @@ create_topic() {
     --config "retention.ms=$retention_ms"
 }
 
-SEVEN_DAYS_MS=604800000
-FOURTEEN_DAYS_MS=1209600000   # DLT keeps messages longer: replay needs time for diagnosis
+# --if-not-exists keeps re-runs idempotent, but it would silently ignore a changed TOPIC_PARTITIONS on an
+# existing topic. Fail loudly instead: partition counts are part of the ordering guarantees (ADR-001).
+check_partitions() {
+  name="$1"
+  actual="$("$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic "$name" \
+    | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -n 1)"
+  if [ "$actual" != "$PARTITIONS" ]; then
+    echo "Topic $name has $actual partitions, expected $PARTITIONS. Kafka cannot reduce partitions and adding" >&2
+    echo "them changes key-to-partition mapping: change it deliberately, not through this script." >&2
+    exit 1
+  fi
+}
 
-create_topic orders.created.v1 "$SEVEN_DAYS_MS"
-create_topic orders.processed.v1 "$SEVEN_DAYS_MS"
-create_topic orders.processing.dlt "$FOURTEEN_DAYS_MS"
+for spec in "orders.created.v1 $SEVEN_DAYS_MS" "orders.processed.v1 $SEVEN_DAYS_MS" "orders.processing.dlt $FOURTEEN_DAYS_MS"; do
+  name="${spec% *}"
+  retention="${spec#* }"
+  create_topic "$name" "$retention"
+  check_partitions "$name"
+done
 
 "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic 'orders\..*'
 echo "Topics ready."

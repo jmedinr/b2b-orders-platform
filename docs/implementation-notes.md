@@ -8,6 +8,8 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Fecha | Propuesta | Implementación | Motivo |
 |---|---|---|---|
 | 2026-12-02 | Fase 1 empezaba por los servicios satélite; Docker Compose llegaba al final de esa fase (§12). | Antes de la Fase 1 se construye un **esqueleto desplegable** (*walking skeleton*): Kafka, MongoDB y los tres servicios en contenedores, cada uno solo con *healthcheck*. | El equipo pidió simular el despliegue desde el principio. Cada fase siguiente añade funcionalidad sobre una topología que ya arranca, y los problemas de integración (red, puertos, orden de arranque, imágenes) aparecen el primer día en vez de al final. |
+| 2026-12-02 | §3 define los campos mínimos de log (`timestamp`, `level`, `service`, `correlationId`, `message`), sin fijar nombres exactos. | Esquema JSON común y exacto en los tres servicios: `timestamp` ISO-8601, `level` en mayúsculas (`INFO`, `WARN`…), `service`, `message` (+ contexto). Go con `ReplaceAttr` de `slog`; NestJS con `ServiceJsonLogger`; Spring con `logging.structured.json.*`. | La revisión encontró tres esquemas distintos (`time`/`msg`, `timestamp` numérico con `level: log`, ECS anidado): una consulta por nivel o servicio habría necesitado tres mapeos. |
+| 2026-12-02 | §3 fija `GET /health` con semántica *liveness*. | Explícito en los tres servicios. En Spring se desactivan los indicadores por defecto (`management.health.defaults.enabled=false`) para que MongoDB o Kafka no cambien su significado al añadirse. | Un fallo breve de una dependencia no debe reiniciar el servicio. La *readiness* se expondrá aparte cuando haga falta. |
 
 ## 2. Nueva evidencia o restricciones encontradas
 
@@ -19,19 +21,29 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | La imagen *distroless* de `products-api` no tiene shell, `curl` ni `wget`. | El binario incluye el subcomando `healthcheck`, que Compose usa como sonda. |
 | 2026-12-02 | `go test -race` requiere cgo, que no está disponible en Windows sin compilador de C. | El detector de carreras se ejecuta dentro de un contenedor Linux (también en CI). |
 | 2026-12-02 | Atar `http.Server.BaseContext` a la señal de apagado cancelaría las peticiones en curso al empezar el drenaje. | El contexto de las peticiones es independiente; `Shutdown` drena con su propio timeout. |
-| 2026-12-02 | `nest new --strict` no activa `"strict": true` completo. | `tsconfig.json` activa `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noUnused*` y más. |
+| 2026-12-02 | `nest new --strict` no activa `"strict": true` completo. | `tsconfig.json` activa `strict`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noUnused*` y más; ESLint trata `any`, promesas sin esperar y argumentos inseguros como errores. |
 | 2026-12-02 | `npx tsc` resolvió un paquete `tsc` global ajeno al proyecto y falló al leer tipos modernos. | Script `npm run typecheck` con el TypeScript del proyecto; documentado en el README. |
-| 2026-12-02 | El `ConsoleLogger` JSON de NestJS 11 ignora `prefix` y no emite el nombre del servicio. | `ServiceJsonLogger` extiende `getJsonLogObject` para añadir `service`. |
+| 2026-12-02 | El `ConsoleLogger` JSON de NestJS 11 ignora `prefix` y usa su propio esquema. | `ServiceJsonLogger` sobrescribe `getJsonLogObject` con el esquema de la plataforma. |
+| 2026-12-02 | NestJS, al terminar sus *shutdown hooks*, se re-envía la señal. Node es PID 1 en el contenedor y el kernel ignora esa señal sin *handler*: el proceso solo termina si el *event loop* queda vacío. | `enableShutdownHooks(…, { useProcessExit: true })` y un temporizador que fuerza la salida al vencer `SHUTDOWN_TIMEOUT`. |
 | 2026-12-02 | Spring Initializr ya no ofrece Spring Boot 3.x (solo 4.0–4.2). La última 3.x en Maven Central es 3.5.16. | `pom.xml` escrito a mano con el *parent* 3.5.16 y Maven Wrapper generado con un contenedor de Maven. Ver riesgo residual. |
-| 2026-12-02 | Con el sistema de archivos de solo lectura, Tomcat necesita escribir en `/tmp`. | `tmpfs` en `/tmp` para `order-processor`; el resto sigue de solo lectura. |
+| 2026-12-02 | En `logging.structured.json.rename`, la clave `@timestamp` solo se aplica entre corchetes (`"[@timestamp]"`), como toda clave de mapa con caracteres especiales en Spring. | Documentado en `application.yml`. |
+| 2026-12-02 | Con el sistema de archivos de solo lectura, Tomcat necesita escribir en `/tmp`. | `tmpfs` en `/tmp` para `order-processor`, con `noexec`, `nosuid`, `nodev` y 64 MB máximo. |
+| 2026-12-02 | `mvnw` se commiteó sin bit de ejecución (en Windows, Docker Desktop lo marca ejecutable y el build pasaba). En Linux o macOS el build fallaría. | Bit `+x` en git para `mvnw` y los scripts; además el Dockerfile invoca `sh ./mvnw`. |
+| 2026-12-02 | La imagen `apache/kafka` usa `-Xms1G -Xmx1G` por defecto, igual al límite de 1 GB del contenedor. | `KAFKA_HEAP_OPTS=-Xms256m -Xmx512m`: el resto queda para memoria fuera del heap. |
+| 2026-12-02 | Compose no admite `pids_limit` junto a `deploy.resources.limits`. | Límite de procesos en `deploy.resources.limits.pids`. |
+| 2026-12-02 | El montaje de archivos del host (`./infra/...`) no funciona cuando el cliente Docker no está en la máquina del daemon (p. ej. un runner de CI en contenedor). | El script de tópicos va dentro de una imagen propia (`b2b-orders/kafka-init`). |
+| 2026-12-02 | Versiones fuera de soporte detectadas en la revisión de seguridad (fechas de endoflife.date): Go 1.24 (EOL 2026-02-10); Kafka 4.1 ya no está entre las últimas líneas. | Go 1.27.4 para compilar (`go 1.26` mínimo en `go.mod`), Kafka 4.3.2; imágenes fijadas a la versión de parche exacta. |
 
 ## 3. Deuda técnica consciente
 
 | Deuda | Impacto | Cómo se pagaría |
 |---|---|---|
-| La imagen de `clients-api` pesa ~265 MB (base `node:22-alpine` + Express/NestJS). | Más tiempo de despliegue y más superficie de ataque que la imagen *distroless* de Go. | Runtime `gcr.io/distroless/nodejs22` (sin shell ni gestor de paquetes); exige un *healthcheck* que no dependa de `wget`. |
-| La imagen de `order-processor` pesa ~340 MB (JRE completo). | Igual que la anterior. | JRE recortado con `jlink` o imagen *distroless* de Java. |
-| El Maven Wrapper no fija el *checksum* de la distribución de Maven. | Una descarga alterada no se detectaría. | Añadir `distributionSha256Sum` a `maven-wrapper.properties`. |
+| Imágenes fijadas por versión exacta, no por *digest*. | Un tag puede re-publicarse; dos builds del mismo commit podrían diferir sin dejar traza. | Fijar `@sha256:` con Dependabot o Renovate (`pinDigests`) y escanear imágenes (`trivy image`) en CI. |
+| `clients-api` usa `node:22-alpine` (sin npm/yarn/corepack, pero con shell y `wget`). | Herramientas disponibles tras una intrusión; imagen más grande que la de Go. | Runtime `gcr.io/distroless/nodejs22` con un *healthcheck* en el propio proceso. |
+| `order-processor` usa el JRE completo (~340 MB, con shell y `wget`). | Igual que la anterior. | JRE recortado con `jlink` o imagen *distroless* de Java. |
+| Las dependencias transitivas de `order-processor` no se analizan: osv-scanner solo ve las directas del `pom.xml`. | Un CVE en Tomcat embebido o Jackson pasaría inadvertido. | `dependency-check-maven` o `snyk test` en CI; `govulncheck` para Go. |
+| Puerto de gestión de Spring compartido con el tráfico. | Si se exponen más endpoints de *actuator*, quedarían en el mismo listener. | `management.server.port` aparte (sin publicar) cuando se añadan *readiness* o métricas. |
+| Errores de configuración muestran el valor recibido. | Hoy solo puertos y duraciones; con URIs de MongoDB o Kafka con credenciales se filtrarían a los logs. | No repetir valores de variables sensibles en los mensajes de error al añadirlas. |
 
 ## 4. Funcionalidades no terminadas
 
@@ -41,7 +53,8 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 
 | Riesgo | Mitigación actual |
 |---|---|
-| Spring Boot 3.5 es la última línea 3.x y ya no aparece en Spring Initializr: su soporte *open source* está terminando o terminó (pendiente de confirmar). | El enunciado exige 3.x. Se usa el último parche publicado (3.5.16). En producción: soporte comercial o migración planificada a Spring Boot 4. |
+| **Spring Boot 3.5 sin soporte *open source* desde el 2026-06-30** (endoflife.date; el soporte comercial llega a 2032-06-30). No habrá parches públicos de seguridad. | El enunciado exige Spring Boot 3.x. Se usa el último parche publicado (3.5.16). En producción: soporte comercial o migración planificada a Spring Boot 4. Revisar esta decisión al cerrar la prueba. |
+| Kafka y MongoDB sin autenticación: el límite de confianza es la red de Compose. | Redes separadas (`data` / `apps`): solo `order-processor` alcanza Kafka y MongoDB. Puertos del host solo en `127.0.0.1`. |
 
 ## 6. Siguiente cambio con más tiempo
 

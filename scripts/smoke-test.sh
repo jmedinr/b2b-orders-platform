@@ -29,7 +29,7 @@ done
 echo "Kafka topics"
 topics="$(docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null || true)"
 for topic in $EXPECTED_TOPICS; do
-  if printf '%s\n' "$topics" | grep -qx "$topic"; then pass "topic $topic"; else fail "topic $topic missing"; fi
+  if printf '%s\n' "$topics" | grep -qxF "$topic"; then pass "topic $topic"; else fail "topic $topic missing"; fi
 done
 
 echo "MongoDB"

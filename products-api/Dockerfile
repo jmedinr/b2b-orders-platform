@@ -1,14 +1,15 @@
-# syntax=docker/dockerfile:1
 
 # ---- build ----
-FROM golang:1.24-alpine AS build
+FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 
-# Dependencies first: this layer is cached while go.mod/go.sum do not change.
-COPY go.mod ./
+# Dependencies first: this layer is cached while go.mod/go.sum do not change (go.sum appears with the first dependency).
+COPY go.mod go.sum* ./
 RUN go mod download
 
-COPY . .
+# Only the source tree: nothing else from the build context (stray .env files, keys) can reach a layer.
+COPY cmd ./cmd
+COPY internal ./internal
 # Static binary (no libc) so it runs on distroless; -trimpath and stripped symbols for a small, reproducible image.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/products-api ./cmd/products-api
 

@@ -1,3 +1,9 @@
+# Secrets must never enter the build context.
+.env
+.env.*
+*.pem
+*.key
+# Build, IDE and VCS noise
 target
 *.md
 .git

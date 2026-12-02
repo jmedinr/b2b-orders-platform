@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1
+ARG NODE_IMAGE=node:22.23.5-alpine
 
 # ---- build: full dependencies, compile TypeScript ----
-FROM node:22-alpine AS build
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -10,14 +10,18 @@ COPY src ./src
 RUN npm run build
 
 # ---- prod-deps: runtime dependencies only ----
-FROM node:22-alpine AS prod-deps
+FROM ${NODE_IMAGE} AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 # ---- runtime ----
-FROM node:22-alpine
+FROM ${NODE_IMAGE}
 ENV NODE_ENV=production
+# Package managers are not needed at runtime: removing them shrinks the post-exploitation toolset.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist

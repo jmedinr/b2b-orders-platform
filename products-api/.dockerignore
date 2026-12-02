@@ -1,3 +1,9 @@
+# Secrets must never enter the build context (the Dockerfile also copies only cmd/ and internal/).
+.env
+.env.*
+*.pem
+*.key
+# Build and VCS noise
 *.md
 *.test
 *.out
