@@ -95,6 +95,32 @@ services:
         limits:
           memory: 1g
 
+  products-api:
+    <<: *hardening
+    build:
+      context: ./products-api
+    image: b2b-orders/products-api:${APP_VERSION:-dev}
+    environment:
+      PORT: 8081
+      SHUTDOWN_TIMEOUT: 10s
+    ports:
+      - "127.0.0.1:${PRODUCTS_API_HOST_PORT:-8081}:8081"
+    read_only: true
+    cap_drop: [ALL]
+    # Distroless image: the binary probes itself (no shell, curl or wget in the image).
+    healthcheck:
+      test: ["CMD", "/products-api", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    stop_grace_period: 15s   # > SHUTDOWN_TIMEOUT, so the drain finishes before SIGKILL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+
 volumes:
   kafka-data:
   mongo-data:

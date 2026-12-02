@@ -53,6 +53,23 @@ docker compose down -v           # detiene y borra los volúmenes de Kafka y Mon
 
 Orden de arranque garantizado por *healthchecks*: `kafka` y `mongodb` → `kafka-init` (crea los tópicos y termina).
 
+### Servicios
+
+| Servicio | URL desde el host | Imagen | Estado |
+|---|---|---|---|
+| `products-api` | `http://localhost:8081` (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
+
+Todos los servicios se despliegan con el mismo endurecimiento:
+- usuario no root, sistema de archivos de solo lectura, sin *capabilities* y `no-new-privileges`;
+- límites de CPU y memoria, y rotación de logs;
+- apagado controlado: `stop_grace_period` es mayor que el timeout de drenaje del servicio.
+
+Para reconstruir y redesplegar un servicio tras un cambio, como en un despliegue real:
+
+```sh
+docker compose up -d --build --wait products-api
+```
+
 ### Infraestructura local
 
 | Componente | Desde otros contenedores | Desde el host |
@@ -93,6 +110,24 @@ git). Ningún valor es sensible.
 | `KAFKA_HOST_PORT` | `9094` | Puerto de Kafka en el host |
 | `MONGO_HOST_PORT` | `27017` | Puerto de MongoDB en el host |
 | `TOPIC_PARTITIONS` | `3` | Particiones de cada tópico |
+| `APP_VERSION` | `dev` | Etiqueta de las imágenes de los servicios |
+| `PRODUCTS_API_HOST_PORT` | `8081` | Puerto de `products-api` en el host |
+
+Variables de cada servicio (se fijan en `docker-compose.yml`):
+
+| Servicio | Variable | Por defecto | Descripción |
+|---|---|---|---|
+| `products-api` | `PORT` | `8081` | Puerto HTTP |
+| `products-api` | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo para drenar conexiones al apagar |
+
+## Pruebas
+
+```sh
+# products-api (Go)
+cd products-api && go vet ./... && go test ./...
+# con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux):
+docker run --rm -v "$PWD:/src" -w /src golang:1.24 go test -race ./...
+```
 
 ## Limitaciones conocidas
 

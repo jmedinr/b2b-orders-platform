@@ -16,6 +16,9 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | `oasdiff breaking` devuelve código 0 aunque detecte cambios incompatibles, salvo con `--fail-on ERR`. Verificado con la imagen oficial; soporta OpenAPI 3.1. | CI usa `--fail-on ERR` y casos canario ([ADR-003](adr/003-openapi-generation-and-drift.md)). |
 | 2026-12-02 | El miembro del *replica set* se anuncia como `mongodb:27017`, que no resuelve desde el host. | Desde el host se conecta con `directConnection=true` (documentado en el README). |
 | 2026-12-02 | `kafka-topics.sh --describe` no acepta varios `--topic`. | El script de provisión describe con un patrón (`orders\..*`). |
+| 2026-12-02 | La imagen *distroless* de `products-api` no tiene shell, `curl` ni `wget`. | El binario incluye el subcomando `healthcheck`, que Compose usa como sonda. |
+| 2026-12-02 | `go test -race` requiere cgo, que no está disponible en Windows sin compilador de C. | El detector de carreras se ejecuta dentro de un contenedor Linux (también en CI). |
+| 2026-12-02 | Atar `http.Server.BaseContext` a la señal de apagado cancelaría las peticiones en curso al empezar el drenaje. | El contexto de las peticiones es independiente; `Shutdown` drena con su propio timeout. |
 
 ## 3. Deuda técnica consciente
 
