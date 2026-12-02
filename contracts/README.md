@@ -129,6 +129,12 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 0. Deriva: la OpenAPI regenerada debe ser idéntica a la commiteada.
 1. Lint de OpenAPI y validación de los JSON Schema.
 2. Los ejemplos validan (o fallan, si son `invalid`) contra su esquema.
-3. Detección de cambios incompatibles contra `main` (`oasdiff breaking` para OpenAPI; ejemplos de versiones previas para eventos).
-4. Proveedores: sus tests validan las respuestas reales contra su OpenAPI.
-5. Consumidor: los stubs WireMock de `order-processor` se construyen a partir de estos contratos.
+3. Detección de cambios incompatibles contra `main`:
+   - OpenAPI: `oasdiff breaking <base> <revisión> --fail-on ERR` (sin `--fail-on` devuelve 0 aunque haya roturas),
+     más un caso canario con una rotura conocida que debe fallar.
+   - Eventos: los ejemplos de versiones previas deben seguir validando.
+4. Proveedores:
+   - `products-api` valida sus errores contra `common/problem.yaml`.
+   - `clients-api` valida sus respuestas reales contra su especificación generada.
+5. Consumidor: los stubs WireMock de `order-processor` salen de fixtures en `examples/http/`, que CI valida contra la
+   especificación vigente.

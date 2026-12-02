@@ -153,9 +153,11 @@ La interfaz `Repository` se declara **donde se consume** (`product`), como es id
 conoce el almacenamiento; el servicio no conoce HTTP.
 
 El enrutamiento es el `ServeMux` estándar de Go 1.22, que ya soporta método y parámetros de ruta, así que un
-framework web (Gin, Echo) no aporta nada. Sobre él se monta **Huma v2** (adaptador `humago`) por una única razón:
-generar la OpenAPI desde los tipos de Go y validar la entrada con la misma definición
-([ADR-003](adr/003-openapi-generation-and-drift.md)). El *middleware* sigue siendo `net/http` puro.
+framework web de propósito general (Gin, Echo) no aporta nada. Sobre él se adopta el **micro-framework Huma v2**
+(adaptador `humago`) por una necesidad concreta, que la librería estándar no cubre: que los mismos tipos de Go
+generen la OpenAPI, validen la entrada y produzcan la respuesta ([ADR-003](adr/003-openapi-generation-and-drift.md)).
+El servidor, el *middleware* y la propagación de `context.Context` siguen siendo `net/http`; el servicio de dominio
+no conoce Huma.
 
 ### clients-api (NestJS)
 
@@ -499,18 +501,26 @@ el código (Huma en Go, `@nestjs/swagger` en NestJS):
 
 - En local, al arrancar con `OPENAPI_EXPORT_PATH`, la exporta a `contracts/openapi/`. El cambio aparece en `git diff`
   y viaja en el PR.
-- En CI se regenera, y el pipeline falla si difiere de la commiteada o si `oasdiff` detecta un cambio incompatible.
+- En CI se regenera, y el pipeline falla si difiere de la commiteada o si `oasdiff` detecta un cambio incompatible
+  (`--fail-on ERR`).
 - La primera exportación debe ser semánticamente idéntica al contrato acordado.
 
 ### Validación en CI
 
 - **Deriva:** la OpenAPI regenerada debe coincidir con la commiteada (`git diff --exit-code contracts/openapi/`).
 - **Lint** de OpenAPI y validación de los JSON Schema; los ejemplos de `contracts/examples` deben validar contra su esquema.
-- **Detección de cambios incompatibles** contra `main` (`oasdiff breaking` para OpenAPI; para los esquemas de
-  eventos, los ejemplos de versiones anteriores deben seguir validando).
-- **Lado proveedor:** los tests de `products-api` y `clients-api` validan sus respuestas reales contra su OpenAPI.
-- **Lado consumidor:** los stubs WireMock de `order-processor` se construyen a partir de los ejemplos del contrato,
-  no a mano. Si el contrato cambia, los tests del consumidor lo detectan.
+- **Detección de cambios incompatibles** contra `main`:
+  - OpenAPI: `oasdiff breaking … --fail-on ERR`. Sin `--fail-on`, `oasdiff` devuelve 0 aunque haya roturas. Un caso
+    canario con una rotura conocida debe fallar.
+  - Esquemas de eventos: los ejemplos de versiones anteriores deben seguir validando.
+- **Lado proveedor:**
+  - `products-api` valida sus errores contra `common/problem.yaml`. Validar el resto contra una especificación
+    generada desde los mismos tipos sería tautológico.
+  - `clients-api` valida sus respuestas reales contra la especificación generada, porque sus decoradores pueden no
+    coincidir con lo que devuelve.
+- **Lado consumidor:** los stubs WireMock de `order-processor` se construyen desde fixtures en
+  `contracts/examples/http/`, que CI valida contra la especificación vigente. Si el contrato cambia, las fixtures
+  dejan de validar y el cambio se detecta.
 
 ### Información que no debe filtrarse
 
@@ -732,7 +742,7 @@ corrección):
 | Competing Consumers con particionado por clave | ADR-001 |
 | Anti-Corruption Layer (mapeos explícitos en los bordes) | §3, §4 |
 | Correlation Identifier (`X-Correlation-Id`, MDC) | Anexo B |
-| Contract-first con generación desde el código y detección de deriva | §8, ADR-003 |
+| *Contract-first* en la Fase 0; *code-first* con detección de deriva desde la Fase 1 | §8, ADR-003 |
 | Health Check y apagado controlado | §3, §10 |
 
 **Descartados de forma explícita:** Saga (no hay transacción distribuida de varios pasos con compensación: un solo
@@ -747,7 +757,7 @@ servicio escribe), Circuit Breaker (§11), Event Sourcing, API Gateway y Service
 | **Unit of Work** | **No** | — | Cada operación escribe **un solo documento**, y su atomicidad la da MongoDB. Haría falta si el outbox pasara a una colección separada (evolución en ADR-002). |
 | **Adapter** | **Sí** | Todos los adaptadores de la hexagonal (`RestClient` → `ProductCatalogPort`, Kafka → `ProcessOrderUseCase`, etc.) | Es el núcleo del estilo hexagonal. |
 | **Facade** | **Sí, implícito** | `ProcessOrderUseCase` es la única puerta de entrada a la aplicación; el listener de Kafka solo la invoca | Oculta la orquestación (validar, enriquecer, decidir, persistir, publicar) tras una operación. |
-| **Decorator** | **Sí** | Reintentos y métricas envuelven los puertos de catálogo dentro de infraestructura (`RetryingProductCatalog` → `HttpProductCatalog`). *Middleware* de Go (correlación, *recover*, logging) envuelve `http.Handler`. Interceptores de NestJS. | Añade comportamiento transversal sin tocar el adaptador ni el dominio, y cada pieza se prueba aislada. |
+| **Decorator** | **Sí** | En `infrastructure/http`, `RetryingProductCatalog` envuelve **solo al adaptador HTTP** (`HttpProductCatalog`), no al puerto de aplicación. Clasifica con excepciones propias de esa capa (que transportan `retryAfter`), así el puerto no expone conceptos HTTP y se respeta §5 ("reintentos solo en el adaptador HTTP"). Composición de dentro hacia fuera: llamada HTTP → reintentos → métricas. El semáforo y el *deadline* de 10 s se aplican por pedido, en el orquestador de llamadas paralelas del mismo paquete. *Middleware* de Go (correlación, *recover*, logging) envuelve `http.Handler`. Interceptores de NestJS. | Añade comportamiento transversal sin tocar el adaptador ni el dominio, y cada pieza se prueba aislada. |
 | **Proxy** | Solo si se implementa la caché opcional | Proxy de caché con TTL sobre `ProductCatalogPort` | Hoy no hay caché; ver §12 (opcionales). |
 | **Singleton** | No como patrón manual | Los *beans* de Spring y los *providers* de NestJS tienen ámbito singleton gestionado por el contenedor de inyección | Se evita el singleton GoF con estado global mutable: acopla y dificulta las pruebas. |
 | **Factory Method** | No | Se usan **factorías estáticas** en *value objects* (`Money.of`, `Market.from`) que validan invariantes | No hay jerarquías cuyo tipo concreto deba decidir una subclase; se nombra honestamente lo que se usa. |

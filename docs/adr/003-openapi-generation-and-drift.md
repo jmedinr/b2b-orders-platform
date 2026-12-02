@@ -21,7 +21,8 @@ Restricción adicional: `products-api` usa la librería estándar `net/http` de 
 |---|---|
 | Contrato a mano + test que valida respuestas reales contra él (Go: `kin-openapi`) | Detecta divergencias, pero el contrato **no** se actualiza desde el código. No cumple el requisito. |
 | Generar el servidor desde el contrato (`oapi-codegen` en Go) | Mantiene el contrato como fuente, pero la dirección es la inversa a la pedida: el código no actualiza la especificación. |
-| Anotaciones en comentarios (`swaggo/swag`) | Soporte de OpenAPI 3.x todavía en versiones *release candidate*; los comentarios se desincronizan del código igual que un YAML. |
+| Anotaciones en comentarios (`swaggo/swag`) | Los comentarios se desincronizan del código igual que un YAML. Además, su soporte de OpenAPI 3.x estaba en versiones *release candidate* (a confirmar con la versión vigente). |
+| `net/http` puro + construir la especificación en código con una librería de modelos OpenAPI (p. ej. `kin-openapi`) | La especificación sería una **segunda descripción** escrita a mano en Go, separada de los handlers: puede divergir igual que el YAML, y la validación de entrada seguiría siendo otro código aparte. |
 | Sobrescribir el contrato desde el código sin controles | Invierte la propiedad sin red de seguridad: un cambio incompatible pasaría inadvertido. |
 | **Generar desde el código + exportar en local + detectar deriva y cambios incompatibles en CI** | **Elegida.** |
 
@@ -32,11 +33,24 @@ Restricción adicional: `products-api` usa la librería estándar `net/http` de 
 | Servicio | Mecanismo | Versión de OpenAPI |
 |---|---|---|
 | `products-api` (Go) | **Huma v2** sobre el `ServeMux` estándar de Go 1.22 (adaptador `humago`). Los tipos de entrada y salida de cada operación son *structs* de Go con etiquetas de validación; Huma deriva de ellos la especificación y valida la entrada. | 3.1 |
-| `clients-api` (NestJS) | `@nestjs/swagger` a partir de los DTOs y los decoradores del controller. | La que emite la librería (3.0.x) |
+| `clients-api` (NestJS) | `@nestjs/swagger` a partir de los DTOs y los decoradores del controller. | La que emite la librería (3.0.x por defecto; confirmar al fijar la versión) |
 | `order-processor` (opcional) | `springdoc-openapi` | 3.x |
 
-Huma se adopta por una necesidad concreta (contrato generado y validado desde los tipos), no como framework web.
-El enrutamiento sigue siendo `net/http`, y el *middleware* sigue siendo `func(http.Handler) http.Handler`.
+**Se adopta el micro-framework Huma, y la elección se justifica (PDF §6).** Huma impone su firma de handler
+(`func(ctx, *Input) (*Output, error)`) a cambio de una necesidad concreta: que **los mismos tipos** produzcan el
+contrato, la validación de entrada y la respuesta. Lo demás sigue siendo librería estándar:
+
+- el enrutamiento (`ServeMux`);
+- el servidor y el apagado controlado (`http.Server`);
+- el *middleware* (`func(http.Handler) http.Handler`);
+- la propagación de `context.Context` hasta el repositorio.
+
+El servicio de dominio no conoce Huma.
+
+**Ejemplos en el código.** La especificación generada solo contiene los ejemplos que se declaran en el código
+(etiqueta `example` en Huma, `@ApiProperty({ example })` en NestJS). Son obligatorios, porque documentan el
+contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se construyen desde fixtures versionadas en
+`contracts/examples/http/`, escritas por el consumidor y validadas en CI contra la especificación vigente.
 
 ### Flujo
 
@@ -47,7 +61,15 @@ El enrutamiento sigue siendo `net/http`, y el *middleware* sigue siendo `func(ht
    `CODEOWNERS` exige la aprobación del propietario y del consumidor.
 3. **CI:**
    - Se regenera la especificación y el pipeline **falla si difiere** de la commiteada (`git diff --exit-code contracts/openapi/`).
-   - `oasdiff breaking` contra `main` bloquea los cambios incompatibles no versionados.
+   - `oasdiff breaking` contra `main` bloquea los cambios incompatibles no versionados. **Por defecto `oasdiff`
+     devuelve código 0 aunque encuentre cambios incompatibles**, así que el comando exacto es:
+     ```sh
+     git show origin/main:contracts/openapi/products-api.yaml > /tmp/base.yaml
+     oasdiff breaking /tmp/base.yaml contracts/openapi/products-api.yaml --fail-on ERR
+     ```
+   - La versión de `oasdiff` se fija en CI. Un **caso canario** compara un contrato 3.1 contra una copia con un
+     cambio incompatible conocido (se elimina un campo obligatorio de la respuesta) y **debe** fallar: así se
+     demuestra que el control funciona y que la herramienta interpreta OpenAPI 3.1.
    - Redocly lint sobre el resultado.
 4. **Contenedores y producción:** `OPENAPI_EXPORT_PATH` no se define y el servicio nunca escribe archivos. La
    especificación se sirve en `GET /openapi.json`; la UI de documentación solo se activa en desarrollo.
@@ -65,6 +87,13 @@ Las especificaciones generadas incluyen su propia copia del esquema de error. `c
 sigue siendo el estándar de referencia. Cada servicio tiene un test que valida sus respuestas de error reales contra
 ese esquema común, para que los tres no diverjan.
 
+### Qué prueba cada test de contrato
+
+- **Go:** validar respuestas contra una especificación generada desde los mismos tipos sería tautológico. Se valida
+  solo lo que **no** sale de esos tipos: los errores, contra `common/problem.yaml`.
+- **NestJS:** los decoradores pueden no coincidir con lo que el servicio realmente devuelve, así que sí se validan
+  las respuestas reales contra la especificación generada.
+
 ## Consecuencias
 
 **Positivas**
@@ -78,13 +107,23 @@ ese esquema común, para que los tres no diverjan.
 
 - Una dependencia más en `products-api`. Sigue justificándose frente a "no se exige framework": resuelve la
   generación del contrato, que la librería estándar no cubre.
-- Huma devuelve sus propios errores de validación (con estado 422 por defecto en algunos casos). Hay que
-  personalizar la construcción de errores (`huma.NewError`) para emitir el contrato RFC 9457 con `code`,
-  `correlationId` y `timestamp`, y el estado 400 que fija el contrato. Se verifica con un test del handler.
+- **Ajustes obligatorios de Huma** para cumplir el contrato acordado, cada uno cubierto por un test del handler:
+  - Los errores de validación salen con estado 422 por defecto y el contrato fija 400. Hay que personalizar la
+    construcción de errores para emitir RFC 9457 con `code`, `correlationId` y `timestamp`.
+  - `huma.NewError` no recibe el contexto de la petición, así que no puede rellenar `correlationId`. Se usa la
+    variante con contexto si la versión fijada la ofrece (`NewErrorWithContext`, a confirmar), o un
+    transformador o *middleware* que complete el campo.
+  - La configuración por defecto añade un campo `$schema` a los cuerpos de respuesta y una cabecera `Link`. Se
+    desactivan; si no, la primera exportación ya no sería idéntica al contrato acordado.
+- **Soporte de OpenAPI 3.1 en `oasdiff`: no verificado todavía.** `oasdiff` se apoya en `kin-openapi`, cuyo soporte
+  de 3.1 ha sido parcial. Lo resuelve el caso canario del CI.
+  - Si el canario no falla como debe, ambos servicios exportan en 3.0.3: Huma ofrece una salida "degradada" a 3.0
+    (a confirmar en la versión fijada).
 - El formato del YAML lo decide el generador: los *diffs* pueden ser ruidosos (orden, estilo), aunque no haya cambio
   semántico. `oasdiff` es el juez del significado; `git diff` solo detecta que algo cambió.
-- `clients-api` y `products-api` pueden emitir versiones de OpenAPI distintas (3.0 frente a 3.1). Es aceptable:
-  `oasdiff` y Redocly soportan ambas.
+- `clients-api` y `products-api` pueden emitir versiones de OpenAPI distintas (3.0 frente a 3.1).
+  - Redocly lint ya valida los contratos 3.1 actuales.
+  - Para `oasdiff`, ver el punto anterior.
 
 ## Condiciones para revisar esta decisión
 

@@ -10,7 +10,7 @@ en cuello de botella del código de nadie.
 |---|---|---|
 | **Tech Lead** | Contratos (`contracts/`), Docker Compose, CI, pruebas de integración de plataforma, ADRs | *Pairing* con Dev Java en idempotencia y consistencia (el área de mayor riesgo); revisión obligatoria de cambios a contratos, reglas financieras y concurrencia |
 | **Dev Java** | `order-processor` completo: dominio, casos de uso, adaptadores, pruebas | Define con el TL los stubs del consumidor a partir de los contratos |
-| **Dev Go** | `products-api` completo: dominio, HTTP, datos semilla, pruebas, Dockerfile | Valida sus respuestas contra su OpenAPI en tests |
+| **Dev Go** | `products-api` completo: dominio, HTTP, datos semilla, pruebas, Dockerfile | Valida sus errores contra el estándar `common/problem.yaml` en tests |
 | **Dev TypeScript** | `clients-api` completo: módulo, validación, errores, datos semilla, pruebas, Dockerfile | Valida sus respuestas contra su OpenAPI en tests |
 
 **Por qué vertical y no por capas.** Partir `order-processor` en "dominio para el TL, adaptadores para un dev"
@@ -62,7 +62,7 @@ Todos en [`contracts/`](../contracts/README.md):
 | Compila / tipos | `mvn verify` | `go build ./...`, `go vet` | `tsc --noEmit` (strict) | — |
 | Lint / formato | Spotless | `gofmt`, `golangci-lint` | ESLint, Prettier | Redocly lint, ajv |
 | Pruebas | Unitarias + Testcontainers | `go test -race` | Jest + Supertest | Ejemplos validan |
-| Compatibilidad | — | — | — | `oasdiff breaking` contra `main` |
+| Compatibilidad | — | — | — | `oasdiff breaking --fail-on ERR` contra `main` + caso canario que debe fallar |
 | Deriva de contrato | — | OpenAPI regenerada = commiteada | OpenAPI regenerada = commiteada | `git diff --exit-code contracts/openapi/` |
 | Seguridad | `gitleaks` (secretos) y `osv-scanner` (dependencias) en todo el repo | | | |
 
