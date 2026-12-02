@@ -144,6 +144,8 @@ services:
     environment:
       PORT: 8081
       SHUTDOWN_TIMEOUT: 10s
+      # Special product ids that simulate failures (RF-27). Off unless started with FAULT_INJECTION_ENABLED=true.
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
     ports:
       - "127.0.0.1:${PRODUCTS_API_HOST_PORT:-28081}:8081"
     read_only: true

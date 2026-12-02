@@ -115,6 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # the breaking-change check compares with the target branch
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -135,6 +136,10 @@ jobs:
           exit "$status"
       - name: OpenAPI lint
         run: npx -y "$REDOCLY_CLI" lint --config redocly.yaml openapi/products-api.yaml openapi/clients-api.yaml
+      - name: OpenAPI breaking changes against the target branch (oasdiff, with canaries)
+        working-directory: .
+        # The PR target branch (release or main); main when run by hand. From the environment, never ${{ }} in run.
+        run: sh scripts/check-openapi-breaking.sh "origin/${GITHUB_BASE_REF:-main}"
 
   security:
     name: security
@@ -169,7 +174,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
           run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
-          scripts/check-workflow-runners.sh infra/kafka/create-topics.sh
+          scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
 
   # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
   # promotion of the verified images to production, and the refusal to promote code that did not pass staging.

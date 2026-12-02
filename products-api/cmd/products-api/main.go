@@ -3,6 +3,7 @@
 // Usage:
 //
 //	products-api              start the server
+//	products-api openapi      print the OpenAPI specification generated from the code (ADR-003)
 //	products-api healthcheck  probe the local /health endpoint (used by the container healthcheck,
 //	                          because the distroless runtime image has no shell, curl or wget)
 package main
@@ -22,6 +23,8 @@ import (
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/config"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/httpapi"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/logging"
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/storage/memory"
 )
 
 const (
@@ -35,9 +38,14 @@ const (
 	healthcheckTimeout = 2 * time.Second
 
 	healthcheckCommand = "healthcheck"
+	openapiCommand     = "openapi"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == openapiCommand {
+		os.Exit(printOpenAPI())
+	}
+
 	logger := logging.New(os.Stdout, serviceName)
 
 	cfg, err := config.FromEnv()
@@ -62,7 +70,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           httpapi.NewRouter(logger),
+		Handler:           newHandler(cfg, logger),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
@@ -96,6 +104,29 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	}
 	logger.Info("server stopped")
 	return nil
+}
+
+func newHandler(cfg config.Config, logger *slog.Logger) http.Handler {
+	var opts []httpapi.Option
+	if cfg.FaultInjection {
+		logger.Warn("fault injection enabled: special product ids simulate failures (never in production)")
+		opts = append(opts, httpapi.WithFaultInjection())
+	}
+	return httpapi.NewRouter(logger, product.NewService(memory.NewSeeded()), opts...)
+}
+
+// printOpenAPI writes the specification to stdout; it needs no configuration and starts no server.
+func printOpenAPI() int {
+	spec, err := httpapi.SpecYAML()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "openapi export failed:", err)
+		return 1
+	}
+	if _, err := os.Stdout.Write(spec); err != nil {
+		fmt.Fprintln(os.Stderr, "openapi export failed:", err)
+		return 1
+	}
+	return 0
 }
 
 func runHealthcheck(port int) int {

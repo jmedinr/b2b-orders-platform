@@ -48,14 +48,14 @@ cd b2b-orders-platform
 | `contracts/` | Contratos: OpenAPI de las APIs internas y JSON Schemas de los eventos |
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
 | `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
-| `scripts/smoke-test.sh` | Verificación de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
+| `scripts/smoke-test.sh` | Verificación de un despliegue: salud, una consulta real a `products-api`, estado de la simulación de fallos, aislamiento de red, tópicos y MongoDB |
 | `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático (lo invoca `run.sh`) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
 | `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
 | `docker-compose.override.yml` | Solo para desarrollo: publica Kafka y MongoDB en el host |
 | `.github/` | Workflow de CI, Dependabot, CODEOWNERS, configuración de `zizmor` |
 | `order-processor/` | Worker y núcleo de negocio (Java 21, Spring Boot 3.5) |
-| `products-api/` | Catálogo de productos (Go, `net/http`; Huma llega con el endpoint de productos, [ADR-003](docs/adr/003-openapi-generation-and-drift.md)) |
+| `products-api/` | Catálogo de productos (Go, `net/http` + Huma v2, que genera la OpenAPI desde los tipos, [ADR-003](docs/adr/003-openapi-generation-and-drift.md)) |
 | `clients-api/` | Clientes / distribuidores (NestJS 11, TypeScript estricto) |
 
 ## Requisitos
@@ -64,7 +64,7 @@ cd b2b-orders-platform
 |---|---|---|
 | Docker Desktop, o Docker Engine ≥ 28 en Linux | Compose ≥ 2.20 | **Lo único obligatorio**: ejecutar y probar toda la plataforma |
 | git + bash (en Windows, Git Bash) | — | Clonar y usar `run.sh` |
-| Go | ≥ 1.26 (líneas con soporte de seguridad) | Opcional: desarrollar `products-api` fuera de contenedores |
+| Go | ≥ 1.26.10 (lo exige Huma v2.41) | Opcional: desarrollar `products-api` fuera de contenedores |
 | Node.js | 22 LTS | Opcional: desarrollar `clients-api` fuera de contenedores |
 | JDK | 21 (compila con `release 21`; JDK superiores sirven para desarrollar) | Opcional: desarrollar `order-processor` fuera de contenedores |
 
@@ -108,7 +108,7 @@ clients-api ──healthy──────────────────�
 
 | Servicio | URL desde el host | Imagen | Estado |
 |---|---|---|---|
-| `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | Esqueleto: solo *healthcheck* |
+| `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
 | `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | Esqueleto: solo *healthcheck* |
 | `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
 
@@ -215,6 +215,33 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
+| `products-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y el *smoke test* lo comprueba) |
+
+### Probar las APIs
+
+Con el entorno de desarrollo levantado (`./run.sh up`):
+
+```sh
+curl -i "http://127.0.0.1:28081/products/PRD-001?market=MX"   # 200
+curl -i "http://127.0.0.1:28081/products/PRD-011?market=MX"   # 404 PRODUCT_NOT_AVAILABLE_IN_MARKET (solo se vende en PE)
+curl -i "http://127.0.0.1:28081/products/PRD-999?market=MX"   # 404 PRODUCT_NOT_FOUND
+curl -i "http://127.0.0.1:28081/products/PRD-001?market=US"   # 400 INVALID_PARAMETER
+curl -s  "http://127.0.0.1:28081/openapi.json"                # especificación generada desde el código
+```
+
+Los errores siguen RFC 9457 (`application/problem+json`) con `code`, `correlationId` y `timestamp`
+([estándar común](contracts/openapi/common/problem.yaml)). Si envías `X-Correlation-Id`, vuelve en la respuesta y en
+los logs; si no, se genera uno. Los datos semilla (12 productos en MX, CO y PE) están en
+[`seed.go`](products-api/internal/storage/memory/seed.go). Los identificadores distinguen mayúsculas.
+
+**Simulación de fallos** (RF-27), con `FAULT_INJECTION_ENABLED=true`:
+
+| Identificador | Respuesta | Tipo de fallo para `order-processor` |
+|---|---|---|
+| `PRD-FAIL-503` | 503 con `Retry-After: 1` | Transitorio |
+| `PRD-SLOW` | 200 tras 3 s (más que el *read timeout* de 1.5 s) | Transitorio |
+| `PRD-FAIL-404-RAW` | 404 de texto plano, sin `code` del contrato | Definitivo |
+| `PRD-FAIL-ENUM` | 200 con `taxCategory: LUXURY`, fuera del contrato | Definitivo |
 
 ## Pruebas
 
@@ -222,15 +249,21 @@ Todo en contenedores, sin herramientas instaladas:
 
 ```sh
 ./run.sh test     # Go (vet + race), NestJS (typecheck, lint, unitarias, endpoint) y Java (mvnw verify)
+./run.sh openapi  # regenera contracts/openapi desde el código; revisar con git diff (ADR-003)
 ```
+
+Si cambias un tipo de la API, `./run.sh test` falla hasta que exportes de nuevo la especificación con
+`./run.sh openapi`: el contrato commiteado nunca se queda atrás del código.
 
 Con las herramientas de cada lenguaje instaladas:
 
 ```sh
 # products-api (Go)
 cd products-api && go vet ./... && go test ./...
-# con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux):
-docker run --rm -v "$PWD:/src" -w /src golang:1.27.4 go test -race ./...
+# con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux). Se monta la raíz del
+# repositorio porque las pruebas comparan con contracts/ (desde la raíz; en Git Bash, MSYS_NO_PATHCONV=1 evita que
+# reescriba las rutas del contenedor):
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/src:ro" -w /src/products-api golang:1.27.4 go test -race ./...
 
 # clients-api (NestJS)
 cd clients-api && npm ci

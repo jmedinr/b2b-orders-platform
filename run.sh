@@ -4,6 +4,7 @@
 #
 #   ./run.sh up                 build and start the development stack (b2b-orders-dev, ports 2808x) + smoke test
 #   ./run.sh test               unit/integration tests of the three services, inside containers
+#   ./run.sh openapi            export the OpenAPI generated from the code into contracts/openapi (ADR-003)
 #   ./run.sh staging            build the committed code (HEAD), deploy staging (1808x), smoke test; if it passes,
 #                               mark that code version as verified for production
 #   ./run.sh production [ref]   deploy to production (808x) the SAME images that passed staging (default: HEAD)
@@ -25,7 +26,7 @@ JDK_IMAGE="eclipse-temurin:21.0.13_9-jdk-alpine"   # same as order-processor/Doc
 VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -65,8 +66,8 @@ cmd_up() {
 cmd_test() {
   local root; root="$(host_dir .)"
   echo "== products-api (Go): vet + tests with the race detector"
-  # Read-only source: the tests cannot leave files in the checkout.
-  docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+  # The whole checkout, read-only: the tests compare against contracts/ and cannot leave files behind.
+  docker run --rm -v "${root}:/src:ro" -w /src/products-api -e GOFLAGS=-buildvcs=false \
     -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 ./...'
   echo "== clients-api (NestJS): typecheck, lint, unit and endpoint tests"
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
@@ -77,6 +78,21 @@ cmd_test() {
   docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
     sh -c 'sh ./mvnw -B -q -C verify'
   echo "All tests passed"
+}
+
+# Regenerates the specifications from the code. Review the result with `git diff contracts/openapi`: a contract
+# change travels in the same PR as the code (ADR-003). Written to a temporary file first, so a failed export
+# never truncates the committed contract.
+cmd_openapi() {
+  local root out; root="$(host_dir .)"
+  out="contracts/openapi/products-api.yaml"
+  if ! docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi > "${out}.tmp"; then
+    rm -f "${out}.tmp"   # never leave a partial file that could be committed by mistake
+    die "OpenAPI export of products-api failed"
+  fi
+  mv "${out}.tmp" "$out"
+  echo "== Exported ${out}. Review it with: git diff contracts/openapi"
 }
 
 cmd_staging() {
@@ -139,6 +155,7 @@ cmd_smoke() {
 case "${1:-help}" in
   up) cmd_up ;;
   test) cmd_test ;;
+  openapi) cmd_openapi ;;
   staging) cmd_staging ;;
   production) shift; cmd_production "${1:-HEAD}" ;;
   smoke) shift; cmd_smoke "${1:-dev}" ;;

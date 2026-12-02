@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Deploys already-built images to a local environment (ADR-005). Never builds; ./run.sh builds and calls this.
 #
-#   staging:    project b2b-orders-staging,    host ports 1808x, smoke test after deploying
-#   production: project b2b-orders-production, host ports 808x,  health-gated deploy only
+#   staging:    project b2b-orders-staging,    host ports 1808x
+#   production: project b2b-orders-production, host ports 808x, fault injection always off
+#
+# Both are health-gated and smoke-tested after deploying (the smoke test is read-only). In production it also
+# proves that fault injection is off (T-35).
 #
 # Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either a
 # local tag b2b-orders/<service>:[staging-verified-]<code version> (built by ./run.sh) or an image pinned by digest.
@@ -26,12 +29,12 @@ SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-pr
 case "$TARGET" in
   staging)
     export COMPOSE_PROJECT_NAME="b2b-orders-staging"
-    export PRODUCTS_API_HOST_PORT=18081 CLIENTS_API_HOST_PORT=18082 ORDER_PROCESSOR_HOST_PORT=18080
-    RUN_SMOKE_TEST=true ;;
+    export PRODUCTS_API_HOST_PORT=18081 CLIENTS_API_HOST_PORT=18082 ORDER_PROCESSOR_HOST_PORT=18080 ;;
   production)
     export COMPOSE_PROJECT_NAME="b2b-orders-production"
     export PRODUCTS_API_HOST_PORT=8081 CLIENTS_API_HOST_PORT=8082 ORDER_PROCESSOR_HOST_PORT=8080
-    RUN_SMOKE_TEST=false ;;
+    # Never simulate failures in production, whatever the shell or .env says (an exported value wins over .env).
+    export FAULT_INJECTION_ENABLED=false ;;
   *) echo "unknown target '$TARGET' (staging|production)" >&2; exit 2 ;;
 esac
 
@@ -102,7 +105,7 @@ if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-time
   exit 1
 fi
 
-if [ "$RUN_SMOKE_TEST" = true ] && ! sh scripts/smoke-test.sh "$COMPOSE_PROJECT_NAME"; then
+if ! sh scripts/smoke-test.sh "$COMPOSE_PROJECT_NAME"; then
   rollback
   exit 1
 fi
