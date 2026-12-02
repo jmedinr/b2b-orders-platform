@@ -73,7 +73,7 @@ cmd_test() {
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
   # contracts/ is mounted read-only next to /src, where the tests expect it (../contracts, as in the repository).
   docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -v "${root}/contracts:/contracts:ro" \
-    -w /src "$NODE_IMAGE" sh -c 'npm ci --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
+    -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
   echo "== order-processor (Java): build and tests"
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
   docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
@@ -91,8 +91,8 @@ cmd_openapi() {
     -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" go run ./cmd/products-api openapi
   # npm's own output goes to stderr: stdout must contain only the specification.
   export_spec clients-api contracts/openapi/clients-api.yaml \
-    docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -w /src "$NODE_IMAGE" \
-    sh -c 'npm ci --no-audit --no-fund --loglevel=error >&2 && npm run -s openapi:export'
+    docker run --rm -v "${root}/clients-api:/src:ro" -v /src/node_modules -w /src "$NODE_IMAGE" \
+    sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >&2 && npm run -s openapi:export'
   echo "== Review the changes with: git diff contracts/openapi"
 }
 
