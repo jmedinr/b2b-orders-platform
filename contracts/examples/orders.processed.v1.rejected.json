@@ -1,0 +1,17 @@
+{
+  "eventId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "eventVersion": 1,
+  "occurredAt": "2026-09-18T15:42:11Z",
+  "sourceEventId": "01J8ZP6M5E4RH0K7Y2N9A3TQX1",
+  "orderId": "ORD-CO-000052",
+  "clientId": "CLI-20417",
+  "status": "REJECTED",
+  "market": "CO",
+  "currency": "COP",
+  "totals": null,
+  "reason": {
+    "code": "PRODUCT_DISCONTINUED",
+    "detail": "Products not active in market CO",
+    "productIds": ["PRD-104"]
+  }
+}

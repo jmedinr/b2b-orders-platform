@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: Clients API
+  version: 1.0.0
+  description: |
+    Distributor identity and commercial/fiscal profile. Owner: clients-api team.
+    Tax identifiers, addresses, contacts and credit data are internal and are never part of this contract.
+
+    Compatibility: additive, optional fields keep v1. Incompatible changes ship as /v2 in parallel
+    (expand and contract). Consumers must ignore unknown fields.
+# No authentication between internal services in the local environment (assumption S14).
+# Production: mTLS / service mesh identity. Declared explicitly so it is a decision, not an omission.
+security: []
+servers:
+  - url: http://localhost:8082
+paths:
+  /clients/{clientId}:
+    get:
+      operationId: getClient
+      summary: Get a distributor by id
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          description: |
+            Validation is intentionally lenient (charset and length only). A strict format would turn
+            future valid ids into 400s, which consumers treat as a definitive technical error.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: "^[A-Za-z0-9_-]+$"
+        - $ref: "./common/problem.yaml#/components/parameters/XCorrelationId"
+        - $ref: "./common/problem.yaml#/components/parameters/XOrderId"
+      responses:
+        "200":
+          description: Client found.
+          headers:
+            X-Correlation-Id: { $ref: "./common/problem.yaml#/components/headers/XCorrelationId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Client" }
+              example:
+                clientId: CLI-99821
+                name: Distribuidora Central
+                status: ACTIVE
+                segment: WHOLESALE
+                taxRegime: GENERAL
+                market: MX
+        "400": { $ref: "./common/problem.yaml#/components/responses/BadRequest" }
+        "404":
+          description: |
+            Business not-found, `code` = CLIENT_NOT_FOUND. A 404 without this code is NOT a business answer.
+          headers:
+            X-Correlation-Id: { $ref: "./common/problem.yaml#/components/headers/XCorrelationId" }
+          content:
+            application/problem+json:
+              schema: { $ref: "./common/problem.yaml#/components/schemas/Problem" }
+              example:
+                type: "urn:b2b-orders:problem:client-not-found"
+                title: Client not found
+                status: 404
+                detail: Client CLI-00000 does not exist
+                instance: /clients/CLI-00000
+                code: CLIENT_NOT_FOUND
+                correlationId: 01J8ZP6M5E4RH0K7Y2N9A3TQWX
+                timestamp: "2026-09-18T15:42:10Z"
+        "429": { $ref: "./common/problem.yaml#/components/responses/TooManyRequests" }
+        "500": { $ref: "./common/problem.yaml#/components/responses/InternalError" }
+        "503": { $ref: "./common/problem.yaml#/components/responses/ServiceUnavailable" }
+  /health:
+    get:
+      operationId: health
+      summary: Liveness check
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [UP] }
+components:
+  schemas:
+    Client:
+      type: object
+      required: [clientId, name, status, segment, taxRegime, market]
+      properties:
+        clientId: { type: string }
+        name: { type: string }
+        status:
+          type: string
+          enum: [ACTIVE, BLOCKED]
+        segment:
+          type: string
+          enum: [WHOLESALE, RETAIL]
+        taxRegime:
+          type: string
+          enum: [GENERAL, SIMPLIFIED, EXEMPT]
+          description: A new value is a breaking change for consumers that compute taxes.
+        market:
+          type: string
+          enum: [MX, CO, PE]
+      additionalProperties: true

@@ -1,0 +1,8 @@
+# Contract lint configuration. Rules disabled on purpose, not to silence real problems:
+extends:
+  - recommended
+rules:
+  info-license: off            # internal contracts, not published APIs
+  no-server-example.com: off   # servers point to the local docker-compose ports
+  operation-4xx-response:      # /health has no client-error semantics
+    severity: warn
