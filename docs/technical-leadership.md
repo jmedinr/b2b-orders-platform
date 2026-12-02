@@ -143,3 +143,6 @@ código y al final *contract*.
 - CI en verde: build, lint, pruebas, contratos, secretos y dependencias.
 - Documentación al día: propuesta, ADRs, notas de implementación con deuda y riesgos residuales.
 - Ningún secreto en el repositorio ni en los logs.
+- Matriz de [requisitos y amenazas](requirements-and-threat-model.md) sin filas 🟡 del alcance obligatorio: cada
+  `RF`, `RNF` y `RS` obligatorio está ✅ con su prueba, o ⚪ con el riesgo aceptado y su motivo.
+- Cada PR pasó por revisión de código **y** de seguridad; las amenazas nuevas se añadieron a la matriz.
