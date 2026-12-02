@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: order-processor
+  threads:
+    virtual:
+      enabled: true          # ADR-001: virtual threads for I/O-bound work
+  lifecycle:
+    timeout-per-shutdown-phase: ${SHUTDOWN_TIMEOUT:10s}
+
+server:
+  port: ${PORT:8080}
+  # graceful shutdown is the default since Spring Boot 3.4: in-flight requests drain on SIGTERM
+
+management:
+  endpoints:
+    web:
+      # Platform standard: every service exposes GET /health (architecture-proposal §3).
+      base-path: /
+      path-mapping:
+        health: health
+      exposure:
+        include: health      # nothing else is exposed over HTTP
+  endpoint:
+    health:
+      show-details: never    # no internal topology leaked to callers
+  health:
+    # /health means LIVENESS ("the process works"), as in the other services. Dependency indicators
+    # (MongoDB, Kafka) would turn a short outage of a dependency into a restart loop; readiness will be
+    # exposed separately when the service starts using them (implementation notes).
+    defaults:
+      enabled: false
+
+logging:
+  structured:
+    format:
+      console: logstash
+    # Platform log schema shared by the three services: timestamp, level, service, message (+ context).
+    json:
+      rename:
+        "[@timestamp]": timestamp   # brackets: Spring map keys with special characters
+        logger_name: logger
+        thread_name: thread
+      exclude: "@version,level_value"
+      add:
+        service: ${spring.application.name}

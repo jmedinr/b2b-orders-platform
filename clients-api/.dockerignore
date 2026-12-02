@@ -1,0 +1,12 @@
+# Secrets must never enter the build context.
+.env
+.env.*
+*.pem
+*.key
+# Build and VCS noise
+node_modules
+dist
+coverage
+test
+*.md
+.git
