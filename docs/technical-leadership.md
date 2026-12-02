@@ -63,6 +63,7 @@ Todos en [`contracts/`](../contracts/README.md):
 | Lint / formato | Spotless | `gofmt`, `golangci-lint` | ESLint, Prettier | Redocly lint, ajv |
 | Pruebas | Unitarias + Testcontainers | `go test -race` | Jest + Supertest | Ejemplos validan |
 | Compatibilidad | — | — | — | `oasdiff breaking` contra `main` |
+| Deriva de contrato | — | OpenAPI regenerada = commiteada | OpenAPI regenerada = commiteada | `git diff --exit-code contracts/openapi/` |
 | Seguridad | `gitleaks` (secretos) y `osv-scanner` (dependencias) en todo el repo | | | |
 
 Un pipeline por servicio, disparado por cambios en su carpeta (o en `contracts/`), para que el CI sea rápido.

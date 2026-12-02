@@ -114,8 +114,19 @@ reintentan hasta que la infraestructura se recupera. Los errores permanentes de 
 *Expand and contract*: (1) el productor publica la nueva versión junto a la anterior; (2) los consumidores migran y
 validan en CI; (3) con uso en cero durante el periodo acordado, se retira la versión vieja.
 
+## OpenAPI: generada desde el código
+
+Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes de programar. Desde la Fase 1 las
+**genera cada servicio desde su código** ([ADR-003](../docs/adr/003-openapi-generation-and-drift.md)):
+
+- **Local:** al arrancar con `OPENAPI_EXPORT_PATH`, el servicio exporta su especificación aquí. No se editan a mano.
+- **Revisión:** el cambio aparece en `git diff` y requiere la aprobación del propietario y del consumidor.
+- **Excepción:** `common/problem.yaml` sigue escrito a mano, porque es el estándar transversal contra el que se
+  validan los errores de todos los servicios.
+
 ## Validación en CI
 
+0. Deriva: la OpenAPI regenerada debe ser idéntica a la commiteada.
 1. Lint de OpenAPI y validación de los JSON Schema.
 2. Los ejemplos validan (o fallan, si son `invalid`) contra su esquema.
 3. Detección de cambios incompatibles contra `main` (`oasdiff breaking` para OpenAPI; ejemplos de versiones previas para eventos).

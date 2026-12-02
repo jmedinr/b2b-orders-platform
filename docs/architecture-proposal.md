@@ -3,7 +3,8 @@
 > Documento escrito **antes** de iniciar la implementación (2026-12-01).
 > Las diferencias entre esta propuesta y lo finalmente construido se registran en
 > [`implementation-notes.md`](implementation-notes.md). Decisiones clave: [ADR-001](adr/001-concurrency-model.md),
-> [ADR-002](adr/002-persistence-publication-consistency.md).
+> [ADR-002](adr/002-persistence-publication-consistency.md), [ADR-003](adr/003-openapi-generation-and-drift.md).
+> Patrones de arquitectura y de diseño aplicados (y descartados): [Anexo C](#anexo-c--patrones-de-arquitectura-y-de-diseño).
 
 ---
 
@@ -145,13 +146,16 @@ products-api/
 └── internal/
     ├── product/                   # Product, Market, Status, TaxCategory, errores de dominio, Service
     ├── storage/memory/            # Repository en memoria + datos semilla (≥10 productos, 3 mercados)
-    └── httpapi/                   # handlers, middleware (correlación, recover, logging), problem+json
+    └── httpapi/                   # operaciones Huma, middleware (correlación, recover, logging), problem+json
 ```
 
 La interfaz `Repository` se declara **donde se consume** (`product`), como es idiomático en Go. El handler no
-conoce el almacenamiento; el servicio no conoce HTTP. Se usa la librería estándar `net/http`: desde Go 1.22
-el `ServeMux` soporta método y parámetros de ruta (`GET /products/{productId}`), así que un framework no aporta nada
-para un endpoint.
+conoce el almacenamiento; el servicio no conoce HTTP.
+
+El enrutamiento es el `ServeMux` estándar de Go 1.22, que ya soporta método y parámetros de ruta, así que un
+framework web (Gin, Echo) no aporta nada. Sobre él se monta **Huma v2** (adaptador `humago`) por una única razón:
+generar la OpenAPI desde los tipos de Go y validar la entrada con la misma definición
+([ADR-003](adr/003-openapi-generation-and-drift.md)). El *middleware* sigue siendo `net/http` puro.
 
 ### clients-api (NestJS)
 
@@ -488,8 +492,19 @@ para la corrección (la re-entrega ya recupera), pero cubre una intervención ma
 
 Ningún cambio incompatible se despliega sin que el consumidor haya aprobado el PR del contrato.
 
+### OpenAPI generada desde el código ([ADR-003](adr/003-openapi-generation-and-drift.md))
+
+Los contratos HTTP se acordaron a mano antes de programar. Desde la Fase 1 cada servicio **genera** su OpenAPI desde
+el código (Huma en Go, `@nestjs/swagger` en NestJS):
+
+- En local, al arrancar con `OPENAPI_EXPORT_PATH`, la exporta a `contracts/openapi/`. El cambio aparece en `git diff`
+  y viaja en el PR.
+- En CI se regenera, y el pipeline falla si difiere de la commiteada o si `oasdiff` detecta un cambio incompatible.
+- La primera exportación debe ser semánticamente idéntica al contrato acordado.
+
 ### Validación en CI
 
+- **Deriva:** la OpenAPI regenerada debe coincidir con la commiteada (`git diff --exit-code contracts/openapi/`).
 - **Lint** de OpenAPI y validación de los JSON Schema; los ejemplos de `contracts/examples` deben validar contra su esquema.
 - **Detección de cambios incompatibles** contra `main` (`oasdiff breaking` para OpenAPI; para los esquemas de
   eventos, los ejemplos de versiones anteriores deben seguir validando).
@@ -569,7 +584,8 @@ Así los fallos transitorios y definitivos se pueden demostrar con Docker Compos
 | Redis para idempotencia | Otra base de datos que sincronizar; MongoDB ya garantiza unicidad y atomicidad |
 | Circuit breaker en v1 | Con el circuito abierto, cada pedido fallaría al instante y se iría a la DLT; la respuesta correcta a una caída es pausar el consumo (opcional) |
 | Librería compartida entre servicios | Acopla despliegues y obliga a tres implementaciones; se comparten contratos, no código |
-| Framework web en Go (Gin, Echo) | `net/http` de Go 1.22 cubre el enrutamiento necesario sin dependencias |
+| Framework web en Go (Gin, Echo, Fiber) | `net/http` de Go 1.22 cubre el enrutamiento. Huma se añade solo para generar la OpenAPI desde los tipos (ADR-003) |
+| OpenAPI escrita y mantenida a mano | Se desincroniza del código; se reemplaza por generación desde el código con detección de deriva en CI (ADR-003) |
 | `StructuredTaskScope` | Es *preview* en Java 21 (requiere `--enable-preview`); no es apto para producción |
 | Schema Registry | Útil con muchos productores; aquí los JSON Schema versionados en el repo y validados en CI son suficientes (opcional) |
 
@@ -583,7 +599,7 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
 | Fase | Pasos | Verificación al cerrar la fase |
 |---|---|---|
 | **0. Fundaciones** | Esta propuesta · ADR-001 y ADR-002 · contratos (OpenAPI, JSON Schema, error, DLT) · plan de liderazgo técnico | Los contratos son válidos y los ejemplos validan |
-| **1. Servicios satélite** | `products-api`: dominio, repositorio y semilla → handler y errores → health, apagado controlado, Dockerfile. `clients-api`: módulo, servicio y repositorio → controller, validación y filtro → health, Dockerfile. Docker Compose con Kafka (KRaft), MongoDB, tópicos y ambas APIs | `go test`, `npm test`, `curl` a ambas APIs dentro de Compose |
+| **1. Servicios satélite** | `products-api`: dominio, repositorio y semilla → operación Huma y errores → exportación de OpenAPI (idéntica al contrato acordado) → health, apagado controlado, Dockerfile. `clients-api`: módulo, servicio y repositorio → controller, validación y filtro → exportación de OpenAPI → health, Dockerfile. Docker Compose con Kafka (KRaft), MongoDB, tópicos y ambas APIs | `go test`, `npm test`, `curl` a ambas APIs dentro de Compose |
 | **2. Dominio de `order-processor`** | Scaffold Spring Boot + regla ArchUnit → validación → cálculo → elegibilidad → caso de uso con puertos y *fakes* | JUnit y ArchUnit en verde, sin infraestructura |
 | **3. Adaptadores (slice vertical)** | HTTP con timeouts y reintentos → MongoDB con escritura condicional → Kafka (listener, publisher, DLT) → E2E happy path y rechazo → `order-processor` en Compose + script para publicar un evento de ejemplo | Testcontainers en verde; flujo manual de punta a punta en Compose |
 | **4. Robustez y cierre** | E2E de duplicado, conflicto y obsoleto → E2E de fallos (transitorio, definitivo, reanudación `PENDING`) → logs estructurados con MDC y transiciones → gauge y alerta de `PENDING` → CI (build, tests, lint, contratos, gitleaks) → README, notas de implementación y uso de IA | Suite completa en verde; CI en verde |
@@ -682,3 +698,60 @@ Nunca se registran payloads completos, nombres de clientes ni *stack traces* en 
    PENDING` (persistido sin publicar), o un `eventVersion` mayor que el enviado (el evento era obsoleto).
 5. **¿Qué dicen los logs?** Filtrar por `orderId` / `eventId`: la última transición registrada indica dónde se detuvo.
 6. **Corregir y prevenir:** *replay* desde la DLT si aplica, y una prueba o alerta que cubra el caso.
+
+---
+
+## Anexo C — Patrones de arquitectura y de diseño
+
+Un patrón se aplica solo si resuelve un problema concreto de este alcance. Para cada uno se indica dónde se usa o
+por qué **no** se usa: el descarte justificado es tan importante como la adopción.
+
+### C.1 Patrones de arquitectura
+
+| Patrón | ¿Se aplica? | Dónde y cómo | Justificación |
+|---|---|---|---|
+| **Orientada a eventos (Event-Driven)** | **Sí** | Entrada (`orders.created.v1`) y salida (`orders.processed.v1`, `orders.processing.dlt`) por Kafka. Estilos: *event notification* y *event-carried state transfer* (el evento de salida lleva estado y totales, así los consumidores no consultan a `order-processor`). | Desacopla en el tiempo al productor de pedidos, al procesador y a los consumidores aguas abajo; absorbe picos; permite *replay*. **No** es *event sourcing*: el estado es el documento del pedido, no un log de eventos. |
+| **Microservicios** | **Sí, con matices** | Tres servicios con despliegue independiente, dueños de sus datos y de su contrato (*database per service*). | Ownership por equipo y stack. **Matiz aceptado:** `order-processor` tiene acoplamiento temporal síncrono con las dos APIs (si caen, el pedido termina en `TECHNICAL_FAILURE`). Se elige así para decidir con datos frescos de elegibilidad y se mitiga con reintentos y *replay*. Evolución: caché con TTL o réplica local alimentada por eventos de catálogo. |
+| **Hexagonal (puertos y adaptadores)** | **Sí, solo en `order-processor`** | Dominio puro, casos de uso con puertos, adaptadores de Kafka, HTTP y MongoDB (§4). Lo garantiza una regla ArchUnit. | Ahí viven las reglas de negocio y la consistencia, que deben probarse sin infraestructura. |
+| **En capas (N-Tier)** | **Sí, en los satélites** | Go: operación HTTP → servicio → repositorio. NestJS: controller → service → repository. | Para un servicio de consulta, tres capas dan separación suficiente. La hexagonal completa sería sobreingeniería. |
+| **Monolítica** | No | — | El enunciado exige tres componentes en tres stacks. **Monorepo no es monolito:** un repositorio con tres unidades de despliegue independientes. |
+| **CQRS** | No | Escritura y lectura (`GET /orders/{id}` opcional) usan el mismo documento. | No hay consultas que requieran un modelo distinto. Se adoptaría para reportes o búsquedas por cliente: una proyección de lectura alimentada por `orders.processed.v1`. |
+| **Serverless (FaaS)** | No | — | El consumidor de Kafka es de larga vida, mantiene orden por partición y gestiona offsets. Los *cold starts* y los límites de ejecución no encajan, y el entorno es local con Docker. |
+
+**Patrones de integración y resiliencia que el diseño sí usa** (no figuran en la lista, pero son los que deciden la
+corrección):
+
+| Patrón | Dónde |
+|---|---|
+| Transactional Outbox (embebido en el documento) | §7, ADR-002 |
+| Idempotent Consumer | §6 |
+| Concurrencia optimista / escritura condicional por versión | §6 |
+| Dead Letter Channel | §5, `contracts/README.md` |
+| Retry con backoff exponencial y jitter; Timeout y *deadline* | §5 |
+| Bulkhead (semáforo de llamadas por pedido) | §5, ADR-001 |
+| Competing Consumers con particionado por clave | ADR-001 |
+| Anti-Corruption Layer (mapeos explícitos en los bordes) | §3, §4 |
+| Correlation Identifier (`X-Correlation-Id`, MDC) | Anexo B |
+| Contract-first con generación desde el código y detección de deriva | §8, ADR-003 |
+| Health Check y apagado controlado | §3, §10 |
+
+**Descartados de forma explícita:** Saga (no hay transacción distribuida de varios pasos con compensación: un solo
+servicio escribe), Circuit Breaker (§11), Event Sourcing, API Gateway y Service Mesh (fuera de alcance local).
+
+### C.2 Patrones de diseño
+
+| Patrón | ¿Se aplica? | Dónde | Justificación |
+|---|---|---|---|
+| **Repository** | **Sí** | `OrderRepositoryPort` (MongoDB), `Repository` de productos (Go), `ClientsRepository` (NestJS) | El negocio no sabe si los datos vienen de MongoDB o de memoria; en los satélites permite reemplazar la semilla por una base de datos sin tocar handlers. |
+| **Data Mapper** | **Sí** (sobre documentos, no tablas) | Mapeos dominio ↔ `OrderDocument` ↔ mensajes y DTOs | El dominio no conoce BSON, JSON ni DTOs externos (§4); cada lado evoluciona por separado. |
+| **Unit of Work** | **No** | — | Cada operación escribe **un solo documento**, y su atomicidad la da MongoDB. Haría falta si el outbox pasara a una colección separada (evolución en ADR-002). |
+| **Adapter** | **Sí** | Todos los adaptadores de la hexagonal (`RestClient` → `ProductCatalogPort`, Kafka → `ProcessOrderUseCase`, etc.) | Es el núcleo del estilo hexagonal. |
+| **Facade** | **Sí, implícito** | `ProcessOrderUseCase` es la única puerta de entrada a la aplicación; el listener de Kafka solo la invoca | Oculta la orquestación (validar, enriquecer, decidir, persistir, publicar) tras una operación. |
+| **Decorator** | **Sí** | Reintentos y métricas envuelven los puertos de catálogo dentro de infraestructura (`RetryingProductCatalog` → `HttpProductCatalog`). *Middleware* de Go (correlación, *recover*, logging) envuelve `http.Handler`. Interceptores de NestJS. | Añade comportamiento transversal sin tocar el adaptador ni el dominio, y cada pieza se prueba aislada. |
+| **Proxy** | Solo si se implementa la caché opcional | Proxy de caché con TTL sobre `ProductCatalogPort` | Hoy no hay caché; ver §12 (opcionales). |
+| **Singleton** | No como patrón manual | Los *beans* de Spring y los *providers* de NestJS tienen ámbito singleton gestionado por el contenedor de inyección | Se evita el singleton GoF con estado global mutable: acopla y dificulta las pruebas. |
+| **Factory Method** | No | Se usan **factorías estáticas** en *value objects* (`Money.of`, `Market.from`) que validan invariantes | No hay jerarquías cuyo tipo concreto deba decidir una subclase; se nombra honestamente lo que se usa. |
+| **Builder** | Solo en pruebas | *Test data builders* de pedidos y eventos | En producción, *records* inmutables con constructor canónico bastan. |
+| **Strategy** | **Parcial** | Elegibilidad: lista ordenada de `EligibilityRule` (cliente existe, activo, mismo mercado, productos…). Cada regla es intercambiable y el orden fija la precedencia (S17). | **Impuestos no usan Strategy:** son una tabla de datos (mercado × categoría). Una clase por mercado sería una abstracción sin variación de comportamiento. |
+| **Observer** | A nivel de arquitectura | Publicación y suscripción mediante Kafka | No hay un bus de eventos interno: no existe una necesidad en el código que lo justifique. |
+| **Command** | Ligero | `ProcessOrderCommand`: objeto inmutable de entrada al caso de uso | Sin *undo* ni colas internas; la cola real es Kafka. |
