@@ -10,6 +10,21 @@ TOPICS_BIN=/opt/kafka/bin/kafka-topics.sh
 
 SEVEN_DAYS_MS=604800000
 FOURTEEN_DAYS_MS=1209600000   # DLT keeps messages longer: replay needs time for diagnosis
+READY_ATTEMPTS=30
+READY_DELAY_SECONDS=5
+
+# The broker healthcheck only proves the port is open. Protocol-level readiness is checked here, once:
+# fail (and keep dependants from starting) if the broker does not answer within ~2.5 minutes.
+attempt=1
+until "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do
+  if [ "$attempt" -ge "$READY_ATTEMPTS" ]; then
+    echo "Kafka at $BOOTSTRAP did not answer after $READY_ATTEMPTS attempts" >&2
+    exit 1
+  fi
+  echo "Waiting for Kafka at $BOOTSTRAP (attempt $attempt/$READY_ATTEMPTS)..."
+  attempt=$((attempt + 1))
+  sleep "$READY_DELAY_SECONDS"
+done
 
 create_topic() {
   name="$1"
