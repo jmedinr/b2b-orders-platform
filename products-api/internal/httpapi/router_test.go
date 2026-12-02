@@ -1,21 +1,91 @@
 package httpapi
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/storage/memory"
 )
 
-func newTestRouter() http.Handler {
-	return NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+const productPath = "/products/PRD-001?market=MX"
+
+// stubGetter returns a fixed error, or panics, to exercise the paths the seed cannot reach.
+type stubGetter struct {
+	err      error
+	panicked bool
+}
+
+func (s stubGetter) Get(context.Context, string, product.Market) (product.Product, error) {
+	if s.panicked {
+		panic("boom")
+	}
+	return product.Product{}, s.err
+}
+
+func seededRouter() http.Handler {
+	return NewRouter(slog.New(slog.DiscardHandler), product.NewService(memory.NewSeeded()))
+}
+
+func serve(t *testing.T, h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	return serve(t, h, httptest.NewRequest(http.MethodGet, target, nil))
+}
+
+func decode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("invalid JSON body %q: %v", rec.Body.String(), err)
+	}
+	return body
+}
+
+// assertProblem checks the shared error standard: status, content type, code and the request-bound fields.
+func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, status int, code Code) map[string]any {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status = %d, want %d (body %s)", rec.Code, status, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != problemContentType {
+		t.Fatalf("Content-Type = %q, want %q", ct, problemContentType)
+	}
+	body := decode(t, rec)
+	if body["code"] != string(code) || body["status"] != float64(status) {
+		t.Fatalf("code/status = %v/%v, want %s/%d", body["code"], body["status"], code, status)
+	}
+	if !strings.HasPrefix(body["type"].(string), problemTypePrefix) || body["title"] == "" {
+		t.Fatalf("type/title not set: %v", body)
+	}
+	if body["correlationId"] == "" || body["correlationId"] != rec.Header().Get(headerCorrelationID) {
+		t.Fatalf("correlationId %v must match the response header %q", body["correlationId"], rec.Header().Get(headerCorrelationID))
+	}
+	if _, err := time.Parse(time.RFC3339, body["timestamp"].(string)); err != nil {
+		t.Fatalf("timestamp is not RFC 3339: %v", body["timestamp"])
+	}
+	if _, ok := body["$schema"]; ok {
+		t.Fatal("problem must not carry $schema")
+	}
+	return body
 }
 
 func TestHealthReturnsUp(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newTestRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, HealthPath, nil))
+	rec := get(t, seededRouter(), HealthPath)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -23,20 +93,168 @@ func TestHealthReturnsUp(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", ct)
 	}
-	var body healthResponse
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-		t.Fatalf("invalid JSON body: %v", err)
-	}
-	if body.Status != "UP" {
-		t.Fatalf("status field = %q, want UP", body.Status)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"status":"UP"}` {
+		t.Fatalf("body = %s, want {\"status\":\"UP\"}", got)
 	}
 }
 
 func TestHealthRejectsOtherMethods(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newTestRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, HealthPath, nil))
-
+	rec := serve(t, seededRouter(), httptest.NewRequest(http.MethodPost, HealthPath, nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+func TestGetProduct(t *testing.T) {
+	rec := get(t, seededRouter(), productPath)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", ct)
+	}
+	if rec.Header().Get("Link") != "" {
+		t.Fatal("unexpected Link header (Huma schema links must be disabled)")
+	}
+	want := `{"productId":"PRD-001","name":"Bebida 600 ml","sku":"BEB-600-PET","status":"ACTIVE","taxCategory":"STANDARD"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+}
+
+func TestGetProductTaxCategoryDependsOnMarket(t *testing.T) {
+	body := decode(t, get(t, seededRouter(), "/products/PRD-004?market=CO"))
+	if body["taxCategory"] != "REDUCED" {
+		t.Fatalf("taxCategory = %v, want REDUCED", body["taxCategory"])
+	}
+}
+
+func TestBusinessNotFound(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		code   Code
+	}{
+		{"unknown product", "/products/PRD-999?market=MX", CodeProductNotFound},
+		{"ids are case-sensitive", "/products/prd-001?market=MX", CodeProductNotFound},
+		{"not sold in the market", "/products/PRD-011?market=MX", CodeProductNotAvailableInMarket},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := get(t, seededRouter(), tt.target)
+			body := assertProblem(t, rec, http.StatusNotFound, tt.code)
+			if body["instance"] != strings.Split(tt.target, "?")[0] {
+				t.Fatalf("instance = %v, want the request path", body["instance"])
+			}
+		})
+	}
+}
+
+func TestInvalidParametersAre400(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{"missing market", "/products/PRD-001"},
+		{"unsupported market", "/products/PRD-001?market=US"},
+		{"market is case-sensitive", "/products/PRD-001?market=mx"},
+		{"id with forbidden characters", "/products/PRD.001?market=MX"},
+		{"id too long", "/products/" + strings.Repeat("A", 65) + "?market=MX"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := assertProblem(t, get(t, seededRouter(), tt.target), http.StatusBadRequest, CodeInvalidParameter)
+			if strings.Contains(body["detail"].(string), "US") {
+				t.Fatalf("detail must not echo the rejected value: %v", body["detail"])
+			}
+		})
+	}
+}
+
+func TestWrongRouteIsNotABusinessAnswer(t *testing.T) {
+	rec := get(t, seededRouter(), "/product/PRD-001?market=MX")
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRODUCT_NOT_FOUND") {
+		t.Fatalf("a wrong route must be a plain 404 without a business code, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUnexpectedErrorsDoNotLeak(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	router := NewRouter(logger, stubGetter{err: errors.New("mongo://user:secret@db refused")})
+
+	body := assertProblem(t, get(t, router, productPath), http.StatusInternalServerError, CodeInternalError)
+
+	if strings.Contains(body["detail"].(string), "secret") {
+		t.Fatalf("internal error leaked to the client: %v", body["detail"])
+	}
+	if !strings.Contains(logs.String(), "product lookup failed") {
+		t.Fatal("the real cause must be logged")
+	}
+}
+
+func TestCancelledRequestIs503(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), stubGetter{err: context.Canceled})
+	assertProblem(t, get(t, router, productPath), http.StatusServiceUnavailable, CodeServiceUnavailable)
+}
+
+func TestPanicIsA500Problem(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), stubGetter{panicked: true})
+	assertProblem(t, get(t, router, productPath), http.StatusInternalServerError, CodeInternalError)
+}
+
+func TestCorrelationID(t *testing.T) {
+	t.Run("echoed when valid", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/products/PRD-999?market=MX", nil)
+		req.Header.Set(headerCorrelationID, "01J8ZP6M5E4RH0K7Y2N9A3TQWX")
+		rec := serve(t, seededRouter(), req)
+		body := assertProblem(t, rec, http.StatusNotFound, CodeProductNotFound)
+		if body["correlationId"] != "01J8ZP6M5E4RH0K7Y2N9A3TQWX" {
+			t.Fatalf("correlationId = %v, want the incoming one", body["correlationId"])
+		}
+	})
+	t.Run("generated when absent", func(t *testing.T) {
+		rec := get(t, seededRouter(), productPath)
+		if rec.Header().Get(headerCorrelationID) == "" {
+			t.Fatal("a correlation id must be generated")
+		}
+	})
+	t.Run("replaced when unsafe for logs", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, productPath, nil)
+		req.Header.Set(headerCorrelationID, "abc\" injected=1")
+		rec := serve(t, seededRouter(), req)
+		if got := rec.Header().Get(headerCorrelationID); got == "" || strings.Contains(got, "injected") {
+			t.Fatalf("unsafe correlation id was kept: %q", got)
+		}
+	})
+}
+
+func TestAccessLogHasNoQueryValuesAndDropsUnsafeOrderIDs(t *testing.T) {
+	var logs bytes.Buffer
+	router := NewRouter(slog.New(slog.NewJSONHandler(&logs, nil)), product.NewService(memory.NewSeeded()))
+	req := httptest.NewRequest(http.MethodGet, productPath, nil)
+	req.Header.Set(headerOrderID, "ORD\nforged")
+	serve(t, router, req)
+
+	line := logs.String()
+	if !strings.Contains(line, `"path":"/products/PRD-001"`) || strings.Contains(line, "market=MX") {
+		t.Fatalf("access log must carry the path without the query: %s", line)
+	}
+	if strings.Contains(line, "forged") {
+		t.Fatalf("unsafe order id reached the log: %s", line)
+	}
+}
+
+func TestOpenAPIIsServed(t *testing.T) {
+	rec := get(t, seededRouter(), OpenAPIPath+".json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"operationId":"getProduct"`) {
+		t.Fatal("specification does not describe getProduct")
+	}
+	if docs := get(t, seededRouter(), "/docs"); docs.Code != http.StatusNotFound {
+		t.Fatalf("documentation UI must be disabled, got %d", docs.Code)
 	}
 }

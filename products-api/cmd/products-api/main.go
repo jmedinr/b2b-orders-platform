@@ -22,6 +22,8 @@ import (
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/config"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/httpapi"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/logging"
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
+	"github.com/jmedinr/b2b-orders-platform/products-api/internal/storage/memory"
 )
 
 const (
@@ -62,7 +64,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           httpapi.NewRouter(logger),
+		Handler:           httpapi.NewRouter(logger, product.NewService(memory.NewSeeded())),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
