@@ -54,13 +54,17 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
 
 ### Flujo
 
-1. **Local:** cuando la variable `OPENAPI_EXPORT_PATH` está definida (la fijan `make run` y `npm run start:dev`),
-   el servicio escribe su especificación en `contracts/openapi/<servicio>.yaml` al arrancar. También hay un comando
-   que exporta sin levantar el servidor (`make openapi`, `npm run openapi:export`).
+1. **Local:** `./run.sh openapi` regenera `contracts/openapi/<servicio>.yaml` desde el código, dentro de un
+   contenedor y sin levantar el servidor (en Go, el subcomando `products-api openapi`).
+   *Actualizado en la Fase 1:* se descartó que el servicio escribiera la especificación al arrancar
+   (`OPENAPI_EXPORT_PATH`). Eso habría añadido una ruta de escritura de archivos al binario de producción, y con
+   ADR-005 todo se ejecuta en contenedores, de modo que el comando explícito es más simple.
 2. **Revisión:** si el código cambió el contrato, `git diff` lo muestra. El cambio viaja en el mismo PR y
    `CODEOWNERS` exige la aprobación del propietario y del consumidor.
 3. **CI:**
-   - Se regenera la especificación y el pipeline **falla si difiere** de la commiteada (`git diff --exit-code contracts/openapi/`).
+   - El pipeline **falla si la especificación commiteada difiere** de la que genera el código. En Go lo comprueba
+     una prueba del propio servicio (`TestCommittedSpecMatchesTheCode`), así que la deriva también se detecta con
+     `./run.sh test` antes de abrir el PR.
    - `oasdiff breaking` contra `main` bloquea los cambios incompatibles no versionados. **Por defecto `oasdiff`
      devuelve código 0 aunque encuentre cambios incompatibles**, así que el comando exacto es:
      ```sh
@@ -80,8 +84,8 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
         `type: ["string", "null"]` a `type: "string"`. Demuestra que la herramienta **interpreta** OpenAPI 3.1 y no
         solo lo lee.
    - Redocly lint sobre el resultado.
-4. **Contenedores y producción:** `OPENAPI_EXPORT_PATH` no se define y el servicio nunca escribe archivos. La
-   especificación se sirve en `GET /openapi.json`; la UI de documentación solo se activa en desarrollo.
+4. **Contenedores y producción:** el servicio nunca escribe archivos. La especificación se sirve en
+   `GET /openapi.json` (y `/openapi.yaml`); la UI de documentación está desactivada.
 
 ### Transición desde los contratos escritos a mano
 
@@ -124,6 +128,14 @@ ese esquema común, para que los tres no diverjan.
     transformador o *middleware* que complete el campo.
   - La configuración por defecto añade un campo `$schema` a los cuerpos de respuesta y una cabecera `Link`. Se
     desactivan; si no, la primera exportación ya no sería idéntica al contrato acordado.
+
+  *Resuelto en la Fase 1 con Huma v2.41.0* (detalle en las [notas de implementación](../implementation-notes.md)):
+  `huma.NewError` se reemplaza una sola vez por un constructor de `Problem` (422 → 400 `INVALID_PARAMETER`, y los
+  5xx sin la causa). `NewErrorWithContext` existe, pero los errores que devuelve el handler no pasan por él, así que
+  un **transformador** completa `correlationId`, `instance` y `timestamp` en todas las respuestas de error. Se
+  vacían los `CreateHooks` (sin `$schema` ni `Link`) y se desactivan las rutas `/docs` y `/schemas`. La primera
+  exportación no tiene cambios incompatibles frente al contrato escrito a mano (`oasdiff breaking`); las
+  diferencias que quedan son de documentación (descripciones, ejemplos por propiedad, `explode: false`).
 - **Soporte de OpenAPI 3.1 en `oasdiff`: verificado el 2026-12-02** sobre el contrato real de `products-api`, con la
   imagen `tufin/oasdiff@sha256:5e6d21b8a51c7154c8a50ea794bec1e6e5b1a5f9d4e3fded3637391b9ff75da2` (versión `079357f`):
 

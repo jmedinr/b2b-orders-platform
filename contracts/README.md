@@ -140,7 +140,10 @@ validan en CI; (3) con uso en cero durante el periodo acordado, se retira la ver
 Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes de programar. Desde la Fase 1 las
 **genera cada servicio desde su código** ([ADR-003](../docs/adr/003-openapi-generation-and-drift.md)):
 
-- **Local:** al arrancar con `OPENAPI_EXPORT_PATH`, el servicio exporta su especificación aquí. No se editan a mano.
+- **Local:** `./run.sh openapi` regenera las especificaciones desde el código. No se editan a mano.
+  - `products-api.yaml`: **generada** desde los tipos de Huma (Fase 1). Una prueba del servicio falla si difiere
+    del código.
+  - `clients-api.yaml`: aún escrita a mano; se genera en cuanto `clients-api` implemente su endpoint.
 - **Revisión:** el cambio aparece en `git diff` y requiere la aprobación del propietario y del consumidor.
 - **Excepción:** `common/problem.yaml` sigue escrito a mano, porque es el estándar transversal contra el que se
   validan los errores de todos los servicios.

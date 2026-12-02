@@ -55,7 +55,7 @@ cd b2b-orders-platform
 | `docker-compose.override.yml` | Solo para desarrollo: publica Kafka y MongoDB en el host |
 | `.github/` | Workflow de CI, Dependabot, CODEOWNERS, configuración de `zizmor` |
 | `order-processor/` | Worker y núcleo de negocio (Java 21, Spring Boot 3.5) |
-| `products-api/` | Catálogo de productos (Go, `net/http`; Huma llega con el endpoint de productos, [ADR-003](docs/adr/003-openapi-generation-and-drift.md)) |
+| `products-api/` | Catálogo de productos (Go, `net/http` + Huma v2, que genera la OpenAPI desde los tipos, [ADR-003](docs/adr/003-openapi-generation-and-drift.md)) |
 | `clients-api/` | Clientes / distribuidores (NestJS 11, TypeScript estricto) |
 
 ## Requisitos
@@ -64,7 +64,7 @@ cd b2b-orders-platform
 |---|---|---|
 | Docker Desktop, o Docker Engine ≥ 28 en Linux | Compose ≥ 2.20 | **Lo único obligatorio**: ejecutar y probar toda la plataforma |
 | git + bash (en Windows, Git Bash) | — | Clonar y usar `run.sh` |
-| Go | ≥ 1.26 (líneas con soporte de seguridad) | Opcional: desarrollar `products-api` fuera de contenedores |
+| Go | ≥ 1.26.10 (lo exige Huma v2.41) | Opcional: desarrollar `products-api` fuera de contenedores |
 | Node.js | 22 LTS | Opcional: desarrollar `clients-api` fuera de contenedores |
 | JDK | 21 (compila con `release 21`; JDK superiores sirven para desarrollar) | Opcional: desarrollar `order-processor` fuera de contenedores |
 
@@ -222,15 +222,20 @@ Todo en contenedores, sin herramientas instaladas:
 
 ```sh
 ./run.sh test     # Go (vet + race), NestJS (typecheck, lint, unitarias, endpoint) y Java (mvnw verify)
+./run.sh openapi  # regenera contracts/openapi desde el código; revisar con git diff (ADR-003)
 ```
+
+Si cambias un tipo de la API, `./run.sh test` falla hasta que exportes de nuevo la especificación con
+`./run.sh openapi`: el contrato commiteado nunca se queda atrás del código.
 
 Con las herramientas de cada lenguaje instaladas:
 
 ```sh
 # products-api (Go)
 cd products-api && go vet ./... && go test ./...
-# con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux):
-docker run --rm -v "$PWD:/src" -w /src golang:1.27.4 go test -race ./...
+# con detector de carreras (necesita cgo; en Windows, dentro de un contenedor Linux). Se monta la raíz del
+# repositorio porque las pruebas comparan con contracts/ (desde la raíz):
+docker run --rm -v "$PWD:/src:ro" -w /src/products-api golang:1.27.4 go test -race ./...
 
 # clients-api (NestJS)
 cd clients-api && npm ci

@@ -501,8 +501,8 @@ Ningún cambio incompatible se despliega sin que el consumidor haya aprobado el 
 Los contratos HTTP se acordaron a mano antes de programar. Desde la Fase 1 cada servicio **genera** su OpenAPI desde
 el código (Huma en Go, `@nestjs/swagger` en NestJS):
 
-- En local, al arrancar con `OPENAPI_EXPORT_PATH`, la exporta a `contracts/openapi/`. El cambio aparece en `git diff`
-  y viaja en el PR.
+- En local, `./run.sh openapi` la exporta a `contracts/openapi/` (en la propuesta inicial se exportaba al arrancar con
+  `OPENAPI_EXPORT_PATH`; ver ADR-003). El cambio aparece en `git diff` y viaja en el PR.
 - En CI se regenera, y el pipeline falla si difiere de la commiteada o si `oasdiff` detecta un cambio incompatible
   (`--fail-on ERR`).
 - La primera exportación debe ser semánticamente idéntica al contrato acordado.

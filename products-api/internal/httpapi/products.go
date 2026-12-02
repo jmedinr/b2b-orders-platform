@@ -40,20 +40,23 @@ type getProductOutput struct {
 }
 
 func registerProducts(api huma.API, products ProductGetter, logger *slog.Logger) {
+	responses := withSuccess("Product found and sold in the requested market.", errorResponses(api, map[int]string{
+		http.StatusBadRequest: "Invalid request parameters (code INVALID_PARAMETER). Definitive, never retried.",
+		http.StatusNotFound: "Business not-found. `code` is PRODUCT_NOT_FOUND (unknown product) or " +
+			"PRODUCT_NOT_AVAILABLE_IN_MARKET (exists but is not sold in that market). A 404 without one of " +
+			"these codes is NOT a business answer (e.g. wrong route).",
+		http.StatusTooManyRequests:     "Temporary rate limit. Retryable; honour Retry-After when present.",
+		http.StatusInternalServerError: "Unexpected server error. Treated as transient and retryable.",
+		http.StatusServiceUnavailable:  "Temporarily unavailable. Retryable; honour Retry-After when present.",
+	}))
+	responses[strconv.Itoa(http.StatusNotFound)].Content[problemContentType].Example = notFoundExample
+
 	huma.Register(api, huma.Operation{
 		OperationID: "getProduct",
 		Method:      http.MethodGet,
 		Path:        "/products/{productId}",
 		Summary:     "Get a product as sold in a given market",
-		Responses: withSuccess("Product found and sold in the requested market.", errorResponses(api, map[int]string{
-			http.StatusBadRequest: "Invalid request parameters (code INVALID_PARAMETER). Definitive, never retried.",
-			http.StatusNotFound: "Business not-found. `code` is PRODUCT_NOT_FOUND (unknown product) or " +
-				"PRODUCT_NOT_AVAILABLE_IN_MARKET (exists but is not sold in that market). A 404 without one of " +
-				"these codes is NOT a business answer (e.g. wrong route).",
-			http.StatusTooManyRequests:     "Temporary rate limit. Retryable; honour Retry-After when present.",
-			http.StatusInternalServerError: "Unexpected server error. Treated as transient and retryable.",
-			http.StatusServiceUnavailable:  "Temporarily unavailable. Retryable; honour Retry-After when present.",
-		})),
+		Responses:   responses,
 	}, func(ctx context.Context, in *getProductInput) (*getProductOutput, error) {
 		p, err := products.Get(ctx, in.ProductID, product.Market(in.Market))
 		if err != nil {
@@ -95,4 +98,16 @@ func productProblem(ctx context.Context, logger *slog.Logger, id string, err err
 func withSuccess(description string, responses map[string]*huma.Response) map[string]*huma.Response {
 	responses[strconv.Itoa(http.StatusOK)] = &huma.Response{Description: description}
 	return responses
+}
+
+// notFoundExample documents the business 404 in the generated specification (examples are mandatory, ADR-003).
+var notFoundExample = map[string]any{
+	"type":          "urn:b2b-orders:problem:product-not-found",
+	"title":         "Product not found",
+	"status":        http.StatusNotFound,
+	"detail":        "Product PRD-999 does not exist",
+	"instance":      "/products/PRD-999",
+	"code":          CodeProductNotFound,
+	"correlationId": "01J8ZP6M5E4RH0K7Y2N9A3TQWX",
+	"timestamp":     "2026-09-18T15:42:10Z",
 }
