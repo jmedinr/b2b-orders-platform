@@ -13,6 +13,10 @@
 /infra/                @jmedinr
 /scripts/              @jmedinr
 **/Dockerfile          @jmedinr
+**/*.dockerignore      @jmedinr
+/.dockerignore         @jmedinr
+/run.sh                @jmedinr
+/e2e/                  @jmedinr
 /docs/adr/             @jmedinr
 
 # Services

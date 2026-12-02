@@ -1,30 +1,33 @@
 # osv-scanner exceptions (RS-11). Policy: Critical/High with an available fix must be fixed; anything else may be
-# excepted ONLY with a reason and an expiry date. When ignoreUntil passes, CI fails again and the exception must be
+# excepted ONLY with a reason and an expiry date. When effectiveUntil passes, CI fails again and the exception must be
 # re-evaluated (fixed, or renewed with a new reason). Never add an exception without an expiry.
 # Owner: Tech Lead. No renewal beyond 3 months without an ADR note. Exceptions are by advisory id, not by package
 # (PackageOverrides would also hide any NEW advisory, even High, affecting those package versions).
+# effectiveUntil is the current spelling of the expiry key (verified with osv-scanner v2.7.1: an expired date makes
+# the advisories reappear).
 
-# glob and minimatch: development-only dependencies of clients-api and of the e2e suite (Jest coverage via
-# test-exclude, @nestjs/cli).
-# They are not part of the runtime image (`npm audit --omit=dev` is clean) and the fixes require major versions that
+# glob and minimatch: development and QA tooling only (clients-api's Jest/@nestjs/cli and the e2e suite's Jest, via
+# test-exclude). They run on trusted input: the glob patterns are controlled by the repository, never by requests,
+# so the pattern-complexity (ReDoS) advisories are not reachable. The e2e image installs with `--omit=dev` and the
+# runtime images do not contain them (`npm audit --omit=dev` is clean). The fixes require major versions that
 # the upstream packages do not accept yet. Dependabot will bring the upstream updates.
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
-ignoreUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev only, via @nestjs/cli and test-exclude); not in the runtime image; fix needs upstream update"
+effectiveUntil = 2027-01-02T00:00:00Z
+reason = "glob (dev/QA tooling only, via @nestjs/cli, test-exclude and Jest); patterns are repo-controlled, no untrusted input; not in any runtime image; fix needs upstream update"
 
 [[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
-ignoreUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev only, via @nestjs/cli); not in the runtime image; fix requires glob 14 (major), upstream pin"
+effectiveUntil = 2027-01-02T00:00:00Z
+reason = "glob (dev/QA tooling only, via @nestjs/cli and Jest); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires glob 14 (major), upstream pin"
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
-ignoreUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev only, via test-exclude and glob); not in the runtime image; fix requires minimatch 11 (major)"
+effectiveUntil = 2027-01-02T00:00:00Z
+reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires minimatch 11 (major)"
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev only, via test-exclude and glob); not in the runtime image; fix requires minimatch 11 (major)"
+effectiveUntil = 2027-01-02T00:00:00Z
+reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires minimatch 11 (major)"
