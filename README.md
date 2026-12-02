@@ -109,8 +109,8 @@ clients-api ──healthy──────────────────�
 | Servicio | URL desde el host | Imagen | Estado |
 |---|---|---|---|
 | `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
-| `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | Esqueleto: solo *healthcheck* |
-| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
+| `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | `GET /clients/{clientId}` (ver [Probar las APIs](#probar-las-apis)) |
+| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | `GET /clients/{clientId}` (ver [Probar las APIs](#probar-las-apis)) |
 
 `GET /health` significa *liveness* en los tres: "el proceso funciona", sin comprobar dependencias. La
 *readiness* (dependencias disponibles) se expondrá aparte cuando un servicio las use.
@@ -233,6 +233,18 @@ Los errores siguen RFC 9457 (`application/problem+json`) con `code`, `correlatio
 ([estándar común](contracts/openapi/common/problem.yaml)). Si envías `X-Correlation-Id`, vuelve en la respuesta y en
 los logs; si no, se genera uno. Los datos semilla (12 productos en MX, CO y PE) están en
 [`seed.go`](products-api/internal/storage/memory/seed.go). Los identificadores distinguen mayúsculas.
+
+`clients-api` (NestJS) sigue el mismo estándar de errores y las mismas reglas de trazabilidad:
+
+```sh
+curl -i "http://127.0.0.1:28082/clients/CLI-99821"            # 200 (WHOLESALE, GENERAL, MX)
+curl -i "http://127.0.0.1:28082/clients/CLI-00000"            # 404 CLIENT_NOT_FOUND
+curl -i "http://127.0.0.1:28082/clients/CLI.99821"            # 400 INVALID_PARAMETER (solo letras, dígitos, - y _; 1-64)
+curl -i "http://127.0.0.1:28082/nope"                         # 404 REQUEST_REJECTED: sin código de negocio
+```
+
+Los datos semilla (7 clientes, con todos los mercados, segmentos y regímenes fiscales, y uno bloqueado) están en
+[`in-memory-clients.repository.ts`](clients-api/src/clients/in-memory-clients.repository.ts).
 
 **Simulación de fallos** (RF-27), con `FAULT_INJECTION_ENABLED=true`:
 

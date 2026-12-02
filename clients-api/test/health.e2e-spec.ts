@@ -2,7 +2,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
-import { applyHttpHardening } from '../src/http-hardening';
+import { configureApp } from '../src/common/configure-app';
 
 describe('GET /health (e2e)', () => {
   let app: NestExpressApplication;
@@ -12,7 +12,7 @@ describe('GET /health (e2e)', () => {
       imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication<NestExpressApplication>();
-    applyHttpHardening(app);
+    configureApp(app);
     await app.init();
   });
 
