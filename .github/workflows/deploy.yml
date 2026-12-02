@@ -1,0 +1,187 @@
+# Continuous deployment to the LOCAL Docker (ADR-004).
+#
+#   push to release -> full CI -> build and publish images to GHCR -> deploy "staging" + smoke test  (testing env)
+#   push to main    -> find the images already built and tested for this exact source tree -> deploy "production"
+#
+# main never builds or tests: it promotes the very same digests that passed through release. If the source tree
+# on main was never built on release, the deployment fails on purpose.
+#
+# This is the ONLY workflow allowed to use the self-hosted runner (checked in ci.yml, RS-18a).
+name: deploy
+
+on:
+  push:
+    branches: [release, main]
+
+permissions: {}
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false   # never interrupt a deployment halfway
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+
+jobs:
+  ci:
+    if: github.ref_name == 'release'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: build and publish images
+    if: github.ref_name == 'release'
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      products-api: ${{ steps.products-api.outputs.digest }}
+      clients-api: ${{ steps.clients-api.outputs.digest }}
+      order-processor: ${{ steps.order-processor.outputs.digest }}
+      kafka-init: ${{ steps.kafka-init.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Source tree hash (promotion key)
+        id: tree
+        run: echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: products-api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: products-api
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/products-api:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/products-api:sha-${{ github.sha }}
+      - id: clients-api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: clients-api
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/clients-api:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/clients-api:sha-${{ github.sha }}
+      - id: order-processor
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: order-processor
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/order-processor:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/order-processor:sha-${{ github.sha }}
+      - id: kafka-init
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/kafka
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/kafka-init:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/kafka-init:sha-${{ github.sha }}
+
+  promote:
+    name: find images tested on release
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      products-api: ${{ steps.resolve.outputs.products-api }}
+      clients-api: ${{ steps.resolve.outputs.clients-api }}
+      order-processor: ${{ steps.resolve.outputs.order-processor }}
+      kafka-init: ${{ steps.resolve.outputs.kafka-init }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve digests for this source tree
+        id: resolve
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          for svc in products-api clients-api order-processor kafka-init; do
+            ref="${IMAGE_PREFIX}/${svc}:tree-${tree}"
+            if ! digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)"; then
+              echo "::error::No image for $svc built from this source tree. Changes must reach main through release."
+              exit 1
+            fi
+            echo "$svc=$digest" >> "$GITHUB_OUTPUT"
+            echo "$svc -> $digest"
+          done
+
+  deploy:
+    name: deploy to local Docker
+    needs: [publish, promote]
+    if: >-
+      always() &&
+      (needs.publish.result == 'success' || needs.promote.result == 'success')
+    runs-on: [self-hosted, b2b-deploy]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      PRODUCTS_API_DIGEST: ${{ needs.publish.outputs.products-api || needs.promote.outputs.products-api }}
+      CLIENTS_API_DIGEST: ${{ needs.publish.outputs.clients-api || needs.promote.outputs.clients-api }}
+      ORDER_PROCESSOR_DIGEST: ${{ needs.publish.outputs.order-processor || needs.promote.outputs.order-processor }}
+      KAFKA_INIT_DIGEST: ${{ needs.publish.outputs.kafka-init || needs.promote.outputs.kafka-init }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR (read-only, ephemeral token)
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+      - name: Deploy by digest
+        run: |
+          export PRODUCTS_API_IMAGE="${IMAGE_PREFIX}/products-api@${PRODUCTS_API_DIGEST}"
+          export CLIENTS_API_IMAGE="${IMAGE_PREFIX}/clients-api@${CLIENTS_API_DIGEST}"
+          export ORDER_PROCESSOR_IMAGE="${IMAGE_PREFIX}/order-processor@${ORDER_PROCESSOR_DIGEST}"
+          export KAFKA_INIT_IMAGE="${IMAGE_PREFIX}/kafka-init@${KAFKA_INIT_DIGEST}"
+          bash scripts/deploy.sh "$TARGET"
+      - name: Log out
+        if: always()
+        run: docker logout "$REGISTRY"
+
+  cleanup:
+    name: prune old images
+    needs: deploy
+    if: github.ref_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    strategy:
+      matrix:
+        package: [products-api, clients-api, order-processor, kafka-init]
+    steps:
+      - uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        with:
+          package-name: b2b-orders-platform/${{ matrix.package }}
+          package-type: container
+          min-versions-to-keep: 10

@@ -1,0 +1,6 @@
+# zizmor configuration (RS-18f/g). Every disabled rule states why.
+rules:
+  # Suggests the newer `$/...` self-repository syntax for reusable workflows. actionlint 1.7.12 rejects it and the
+  # documented `./.github/workflows/ci.yml` form is equivalent for a workflow in the same repository and commit.
+  self-repository:
+    disable: true

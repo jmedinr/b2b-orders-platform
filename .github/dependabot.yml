@@ -1,0 +1,43 @@
+# Keeps pinned versions current (RS-11, RS-18g). Updates arrive as PRs to `release`, so they go through CI and
+# staging like any other change before reaching `main`.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
+    groups:
+      actions: { patterns: ["*"] }
+
+  - package-ecosystem: docker
+    directories: [/products-api, /clients-api, /order-processor, /infra/kafka, /infra/ci-runner]
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
+
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
+
+  - package-ecosystem: gomod
+    directory: /products-api
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
+
+  - package-ecosystem: npm
+    directory: /clients-api
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
+    groups:
+      nestjs: { patterns: ["@nestjs/*"] }
+
+  - package-ecosystem: maven
+    directory: /order-processor
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
