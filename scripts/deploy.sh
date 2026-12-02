@@ -4,8 +4,8 @@
 #   staging:    project b2b-orders-staging,    host ports 1808x, smoke test after deploying
 #   production: project b2b-orders-production, host ports 808x,  health-gated deploy only
 #
-# Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either an
-# immutable local tag b2b-orders/<service>:<git sha> (built by ./run.sh) or an image pinned by digest.
+# Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either a
+# local tag b2b-orders/<service>:[staging-verified-]<code version> (built by ./run.sh) or an image pinned by digest.
 #
 # On failure (unhealthy services, failed smoke test, or Ctrl+C) it redeploys the images that were deployed before,
 # for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
@@ -17,8 +17,9 @@ TARGET="${1:?usage: deploy.sh staging|production}"
 DEPLOY_COMPOSE_FILE="docker-compose.yml"   # never the override: no Kafka/MongoDB host ports in deployments (RS-10)
 WAIT_TIMEOUT_SECONDS="${DEPLOY_WAIT_TIMEOUT_SECONDS:-300}"
 DIGEST_REF_PATTERN='^[a-z0-9./_-]+(:[0-9]+)?(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}$'
-# Local build tagged with the commit it came from (never "latest" or "dev": the tag must identify the source).
-LOCAL_REF_PATTERN='^b2b-orders/(products-api|clients-api|order-processor|kafka-init):[0-9a-f]{7,40}$'
+# Local build tagged with the code version (git tree) it came from, or its staging-verified tag. Never "latest".
+# The tag must identify the source.
+LOCAL_REF_PATTERN='^b2b-orders/(products-api|clients-api|order-processor|kafka-init):(staging-verified-)?[0-9a-f]{7,40}$'
 # service -> variable holding its image (kafka-init included: a broken provisioning image must roll back too)
 SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-processor:ORDER_PROCESSOR_IMAGE kafka-init:KAFKA_INIT_IMAGE"
 
@@ -38,7 +39,7 @@ for entry in $SERVICES; do
   var="${entry#*:}"
   value="${!var:-}"
   if ! [[ "$value" =~ $DIGEST_REF_PATTERN || "$value" =~ $LOCAL_REF_PATTERN ]]; then
-    echo "$var must be b2b-orders/<service>:<git sha> or an image pinned by digest (got '${value}')" >&2
+    echo "$var must be b2b-orders/<service>:[staging-verified-]<version> or pinned by digest (got '${value}')" >&2
     exit 2
   fi
 done
@@ -56,7 +57,8 @@ fi
 rollback_tag() { echo "b2b-orders/$1:rollback-${COMPOSE_PROJECT_NAME}"; }
 
 echo "== Deploy to $TARGET ($COMPOSE_PROJECT_NAME)"
-echo "   by=$(git config user.name 2>/dev/null || echo unknown) at=$(date -u +%FT%TZ) commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+# Audit line. The OS user is a hint, not proof of identity: this is a single-person local deployment (ADR-005).
+echo "   os_user=$(id -un 2>/dev/null || echo unknown) at=$(date -u +%FT%TZ) source=${DEPLOY_SOURCE:-manual}"
 for entry in $SERVICES; do var="${entry#*:}"; echo "   $var=${!var}"; done
 
 # Snapshot the previous deployment: every service, running or not (kafka-init is a one-shot that has exited).

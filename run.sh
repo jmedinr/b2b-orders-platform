@@ -4,12 +4,15 @@
 #
 #   ./run.sh up                 build and start the development stack (b2b-orders-dev, ports 2808x) + smoke test
 #   ./run.sh test               unit/integration tests of the three services, inside containers
-#   ./run.sh staging            build images tagged with the current commit, deploy staging (1808x), smoke test;
-#                               if it passes, mark that commit as verified for production
-#   ./run.sh production [sha]   deploy to production (808x) the SAME images that passed staging (default: HEAD)
+#   ./run.sh staging            build the committed code (HEAD), deploy staging (1808x), smoke test; if it passes,
+#                               mark that code version as verified for production
+#   ./run.sh production [ref]   deploy to production (808x) the SAME images that passed staging (default: HEAD)
 #   ./run.sh smoke [env]        smoke test an environment: dev (default), staging or production
 #   ./run.sh status             running environments
 #   ./run.sh down [env] [-v]    stop an environment (dev by default); -v also deletes its data volumes
+#
+# Images are identified by the git TREE of the code (not the commit): merging release into main creates a new
+# commit with the same tree, so `./run.sh production` on main finds the images that passed staging on release.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1                       # Git Bash on Windows: keep container paths untouched
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -19,9 +22,10 @@ GO_IMAGE="golang:1.27.4"
 NODE_IMAGE="node:22.23.5-alpine"
 JDK_IMAGE="eclipse-temurin:21.0.13_9-jdk-alpine"   # same as order-processor/Dockerfile; has unzip, so mvnw
                                                   # downloads the .zip whose SHA-256 is pinned
+VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -35,12 +39,22 @@ project_of() {
 # Host path for bind mounts: Windows form under Git Bash, POSIX elsewhere.
 host_dir() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 
-image_var() { local name="${1//-/_}"; echo "${name^^}_IMAGE"; }   # products-api -> PRODUCTS_API_IMAGE
+# products-api -> PRODUCTS_API_IMAGE (portable: macOS ships bash 3.2, without ${var^^}).
+image_var() { printf '%s_IMAGE' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 
-current_sha() {
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "staging/production need a git checkout (the commit identifies the images)"
-  git rev-parse --short=12 HEAD
+require_git() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "staging/production need a git checkout (images are identified by the code version)"
 }
+
+# Code version of a git ref = abbreviated tree hash. Refs are validated before reaching git.
+version_of() {
+  local ref="$1"
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die "'$ref' is not a valid git ref"
+  git rev-parse --verify --quiet "${ref}^{tree}" >/dev/null || die "'$ref' is not a commit in this repository"
+  git rev-parse --short="$VERSION_LENGTH" "${ref}^{tree}"
+}
+
+verified_tag() { echo "b2b-orders/$1:staging-verified-$2"; }
 
 cmd_up() {
   docker compose up -d --build --wait
@@ -51,8 +65,9 @@ cmd_up() {
 cmd_test() {
   local root; root="$(host_dir .)"
   echo "== products-api (Go): vet + tests with the race detector"
-  docker run --rm -v "${root}/products-api:/src" -w /src -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" \
-    sh -c 'go vet ./... && go test -race -count=1 ./...'
+  # Read-only source: the tests cannot leave files in the checkout.
+  docker run --rm -v "${root}/products-api:/src:ro" -w /src -e GOFLAGS=-buildvcs=false \
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 ./...'
   echo "== clients-api (NestJS): typecheck, lint, unit and endpoint tests"
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
   docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -w /src "$NODE_IMAGE" \
@@ -65,46 +80,64 @@ cmd_test() {
 }
 
 cmd_staging() {
-  [ -z "$(git status --porcelain 2>/dev/null)" ] || die "uncommitted changes: commit first, so the images are identified by a real commit"
-  local sha svc; sha="$(current_sha)"
-  echo "== Building images for commit ${sha}"
-  for svc in $SERVICES; do export "$(image_var "$svc")=b2b-orders/${svc}:${sha}"; done
-  docker compose -f docker-compose.yml build
-  bash scripts/deploy.sh staging
+  require_git
+  [ -z "$(git status --porcelain)" ] || die "uncommitted changes: commit first, so the images match a real code version"
+  local version svc src
+  version="$(version_of HEAD)"
+  # A previous verification of this version must not survive a new (possibly failing) attempt.
+  for svc in $SERVICES; do docker image rm "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 || true; done
+
+  echo "== Building images for code version ${version} (commit $(git rev-parse --short HEAD))"
+  # Build from `git archive HEAD`, not from the working directory: ignored files (node_modules, target, .env...)
+  # can never end up in an image labelled with this version.
+  src="$(mktemp -d)"
+  trap 'rm -rf "$src"' EXIT
+  git -c core.autocrlf=false archive --format=tar HEAD | tar -x -C "$src"
+  for svc in $SERVICES; do export "$(image_var "$svc")=b2b-orders/${svc}:${version}"; done
+  docker compose -f "$(host_dir "$src")/docker-compose.yml" build
+
+  DEPLOY_SOURCE="tree ${version}, commit $(git rev-parse --short HEAD)" bash scripts/deploy.sh staging
   # Only reached when staging passed health checks and the smoke test (deploy.sh exits non-zero otherwise).
-  for svc in $SERVICES; do docker tag "b2b-orders/${svc}:${sha}" "b2b-orders/${svc}:staging-verified-${sha}"; done
-  echo "== Commit ${sha} verified on staging. Promote with: ./run.sh production ${sha}"
+  for svc in $SERVICES; do docker tag "b2b-orders/${svc}:${version}" "$(verified_tag "$svc" "$version")"; done
+  echo "== Code version ${version} verified on staging. Promote with: ./run.sh production (from this commit or"
+  echo "   any commit with the same code, e.g. main after merging release)"
 }
 
 cmd_production() {
-  local sha="${1:-}" svc
-  [ -n "$sha" ] || sha="$(current_sha)"
-  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || die "'$sha' is not a commit sha"
+  require_git
+  local ref="${1:-HEAD}" version svc
+  version="$(version_of "$ref")"
   for svc in $SERVICES; do
-    docker image inspect "b2b-orders/${svc}:staging-verified-${sha}" >/dev/null 2>&1 \
-      || die "commit ${sha} has not passed staging (missing b2b-orders/${svc}:staging-verified-${sha}); run ./run.sh staging first"
-    export "$(image_var "$svc")=b2b-orders/${svc}:${sha}"
+    docker image inspect "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 \
+      || die "the code of '${ref}' (version ${version}) has not passed staging; run ./run.sh staging on it first"
+    # Deploy the verified tag itself: it only ever points at the image that passed staging.
+    export "$(image_var "$svc")=$(verified_tag "$svc" "$version")"
   done
-  bash scripts/deploy.sh production
-  echo "== Production runs commit ${sha}: products-api :8081, clients-api :8082, order-processor :8080"
+  DEPLOY_SOURCE="tree ${version}, ref ${ref}" bash scripts/deploy.sh production
+  echo "== Production runs code version ${version}: products-api :8081, clients-api :8082, order-processor :8080"
 }
 
 cmd_down() {
-  local env="dev" volumes=""
+  local env="dev" volumes="" project arg
   for arg in "$@"; do
     case "$arg" in -v|--volumes) volumes="-v" ;; *) env="$arg" ;; esac
   done
-  local project; project="$(project_of "$env")"
+  project="$(project_of "$env")"
   # -f docker-compose.yml: dev's override only adds ports, so it is not needed to tear any environment down.
   docker compose -p "$project" -f docker-compose.yml down $volumes
+}
+
+cmd_smoke() {
+  local project; project="$(project_of "${1:-dev}")"
+  sh scripts/smoke-test.sh "$project"
 }
 
 case "${1:-help}" in
   up) cmd_up ;;
   test) cmd_test ;;
   staging) cmd_staging ;;
-  production) shift; cmd_production "${1:-}" ;;
-  smoke) sh scripts/smoke-test.sh "$(project_of "${2:-dev}")" ;;
+  production) shift; cmd_production "${1:-HEAD}" ;;
+  smoke) shift; cmd_smoke "${1:-dev}" ;;
   status) docker compose ls --filter name=b2b-orders ;;
   down) shift; cmd_down "$@" ;;
   help|-h|--help) usage ;;

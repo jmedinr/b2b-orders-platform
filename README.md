@@ -207,7 +207,7 @@ git y por los contextos de build de Docker). Ningún valor es sensible.
 | `PRODUCTS_API_HOST_PORT` | `28081` | Puerto de `products-api` en el host (desarrollo; staging y production los fija `deploy.sh`) |
 | `CLIENTS_API_HOST_PORT` | `28082` | Puerto de `clients-api` en el host (desarrollo) |
 | `ORDER_PROCESSOR_HOST_PORT` | `28080` | Puerto de `order-processor` en el host (desarrollo) |
-| `PRODUCTS_API_IMAGE`, `CLIENTS_API_IMAGE`, `ORDER_PROCESSOR_IMAGE`, `KAFKA_INIT_IMAGE` | imagen local `b2b-orders/<servicio>:${APP_VERSION}` | Imagen a desplegar. `scripts/deploy.sh` exige que estén fijadas por *digest* (`…@sha256:…`) |
+| `PRODUCTS_API_IMAGE`, `CLIENTS_API_IMAGE`, `ORDER_PROCESSOR_IMAGE`, `KAFKA_INIT_IMAGE` | imagen local `b2b-orders/<servicio>:${APP_VERSION}` | Imagen a desplegar. `scripts/deploy.sh` exige `b2b-orders/<servicio>:[staging-verified-]<versión>` o una imagen fijada por *digest* (`…@sha256:…`); nunca `latest` |
 
 Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido impide arrancar):
 
@@ -264,24 +264,29 @@ Acepta el nombre del proyecto: `sh scripts/smoke-test.sh b2b-orders-staging`.
 
 Diseño en [ADR-005](docs/adr/005-simplified-local-delivery.md). Todo se despliega en el **Docker local** con
 `run.sh`, sin registro de imágenes, tokens ni runner propio: cualquiera que clone el repositorio puede reproducir el
-flujo completo.
+flujo completo. El CI ejecuta este mismo flujo en cada PR.
 
 | Entorno | Comando | Proyecto de Compose | Puertos en el host |
 |---|---|---|---|
 | desarrollo | `./run.sh up` | `b2b-orders-dev` | 28080–28082 + Kafka 9094 + MongoDB 27017 |
 | **staging** (testing) | `./run.sh staging` | `b2b-orders-staging` | 18080–18082 |
-| **production** (entregable) | `./run.sh production [commit]` | `b2b-orders-production` | 8080–8082 |
+| **production** (entregable) | `./run.sh production [ref]` | `b2b-orders-production` | 8080–8082 |
 
 ```
-commit ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<servicio>:<commit> ──▶ staging + smoke test
-                                         │ solo si staging pasa: etiqueta staging-verified-<commit>
-                                         ▼
-            ./run.sh production <commit> ──▶ las MISMAS imágenes, sin reconstruir ──▶ production
+código commiteado ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<servicio>:<versión> ──▶ staging + smoke test
+                                                │ solo si staging pasa: etiqueta staging-verified-<versión>
+                                                ▼
+                     ./run.sh production ──▶ esas MISMAS imágenes, sin reconstruir ──▶ production
 ```
 
-- **staging** exige un árbol de trabajo sin cambios: las imágenes se etiquetan con el commit del que salen.
-- **production** no construye ni prueba: despliega las imágenes de ese commit solo si tienen la marca
-  `staging-verified-<commit>`. Si el commit no pasó staging, se niega.
+- **La versión es el árbol de código de git** (`git rev-parse HEAD^{tree}`), no el commit. Al integrar `release` en
+  `main` se crea un commit nuevo con el mismo código, así que `./run.sh production` desde `main` encuentra las
+  imágenes que pasaron staging en `release`. Si `main` tiene código distinto, se niega.
+- **staging** exige un árbol de trabajo sin cambios y construye desde `git archive HEAD`: los archivos ignorados
+  (`node_modules`, `target`, `.env`…) nunca entran en una imagen. Antes de construir borra cualquier marca anterior
+  de esa versión, así que un intento fallido no deja una marca vieja.
+- **production** no construye ni prueba: despliega directamente las etiquetas `staging-verified-<versión>`.
+  `[ref]` es una rama o un commit (por defecto `HEAD`).
 - **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* o si se
   interrumpe con Ctrl+C, se vuelven a desplegar las imágenes anteriores de los cuatro servicios. Los datos (Kafka,
   MongoDB) no se revierten.
@@ -295,23 +300,34 @@ feature/* ──PR──▶ release ──PR──▶ main
 
 | Evento | Qué ocurre |
 |---|---|
-| PR hacia `release` o `main` | `ci.yml` en runners de GitHub: build, lint, pruebas, contratos, seguridad y despliegue completo de prueba con *smoke test* |
+| PR hacia `release` o `main` | `ci.yml` en runners de GitHub: build, lint, pruebas, contratos, seguridad, y el flujo `./run.sh staging` → `./run.sh production`, incluida la negativa a promover código que no pasó staging |
 
-- `release` es la rama de integración: lo que se integra ahí se prueba en staging con `./run.sh staging`.
-- `main` es el entregable: se integra desde `release` solo después de pasar staging, y se despliega con
-  `./run.sh production <commit>`.
+- `release` es la rama de integración: tras integrar, `./run.sh staging` lo despliega en tu staging local.
+- `main` es el entregable: se integra desde `release` después de validar staging, y se despliega con
+  `./run.sh production`.
 - El CI no necesita secretos y no toca ninguna máquina local. En un repositorio público los runners de GitHub son
   gratuitos.
 
 ### Al hacer público el repositorio
 
-1. Comprobar que no hay secretos en el historial: `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact /repo`
+1. **Runner propio dado de baja** (diseño anterior, ADR-004): *Settings → Actions → Runners* debe mostrar 0
+   runners, y `docker ps` no debe listar ningún contenedor `b2b-deploy-*`. Si quedara uno registrado, un PR de un
+   fork con `runs-on: self-hosted` se ejecutaría en tu máquina.
+2. **Sin secretos en el historial:** `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact /repo`
    (también lo hace el CI en cada PR).
-2. En *Settings → Branches*, proteger `release` y `main`: PR obligatorio y el check `ci` en verde. En repositorios
-   públicos el plan Free lo permite.
-3. Revisar que *Actions → General* exige aprobación para workflows de PR de colaboradores externos (valor por
-   defecto en repositorios públicos).
-4. Borrar las imágenes antiguas de GHCR del diseño anterior (ADR-004), si las hay: *Packages* del repositorio.
+3. **Logs antiguos:** al hacerse público se ven los logs de ejecuciones anteriores, incluidas las de `deploy.yml`.
+   Revisarlos o borrarlos en *Actions*.
+4. **Paquetes de GHCR** del diseño anterior: su visibilidad es independiente de la del repositorio. Borrarlos en
+   *Packages* (o confirmar que siguen privados).
+5. **Protección de ramas** (*Settings → Branches*) en `release` y `main`: PR obligatorio, check `ci` en verde y
+   revisión de CODEOWNERS. Sin esto, los controles del CI son solo detectivos: un PR puede modificarlos.
+6. ***Actions → General***:
+   - *Fork pull request workflows*: **Require approval for all external contributors** (el valor por defecto solo lo
+     pide a quien contribuye por primera vez).
+   - *Workflow permissions*: **Read repository contents**, y desmarcar *Allow GitHub Actions to create and approve
+     pull requests*.
+7. ***Security***: activar *Secret scanning* con *Push protection*, *Dependabot alerts* y *security updates*, y
+   *Private vulnerability reporting*.
 
 ## Limitaciones conocidas
 

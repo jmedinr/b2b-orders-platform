@@ -165,25 +165,44 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline --config .github/zizmor.yml .github
       - name: GitHub-hosted runners only, no external reusable workflows (ADR-005)
         run: sh scripts/check-workflow-runners.sh
+      - name: Shell scripts (shellcheck)
+        run: >-
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
+          run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
+          scripts/check-workflow-runners.sh infra/kafka/create-topics.sh
 
+  # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
+  # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
   deployment-test:
-    name: deployment test (full stack)
+    name: deployment test (staging → production)
     needs: [products-api, clients-api, order-processor]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and deploy the whole stack
-        run: docker compose -f docker-compose.yml up -d --build --wait --wait-timeout 300
-      - name: Smoke test
-        run: sh scripts/smoke-test.sh b2b-orders-dev
+      - name: Staging (build from git archive, deploy, smoke test, mark verified)
+        run: ./run.sh staging
+      - name: Free staging (one stack at a time on the runner)
+        run: ./run.sh down staging
+      - name: Production (promote the verified images)
+        run: ./run.sh production
+      - name: Production refuses code that did not pass staging
+        run: |
+          echo unverified > unverified.txt
+          git add unverified.txt
+          git -c user.name=ci -c user.email=ci@localhost commit -q -m "unverified change"
+          if ./run.sh production; then echo "production accepted unverified code" >&2; exit 1; fi
       - name: Logs on failure
         if: failure()
-        run: docker compose -f docker-compose.yml logs --no-color --tail 200
+        run: |
+          docker compose -p b2b-orders-staging -f docker-compose.yml logs --no-color --tail 200 || true
+          docker compose -p b2b-orders-production -f docker-compose.yml logs --no-color --tail 200 || true
       - name: Tear down
         if: always()
-        run: docker compose -f docker-compose.yml down -v
+        run: |
+          ./run.sh down staging -v || true
+          ./run.sh down production -v || true

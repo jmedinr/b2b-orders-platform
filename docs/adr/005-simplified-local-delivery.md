@@ -37,8 +37,9 @@ staging → production con *smoke test* y *rollback*.
 ### 1. CI en runners alojados por GitHub, sin secretos
 
 `ci.yml` corre en cada PR hacia `release` o `main` (sobre el commit de merge resultante): build, lint, pruebas, contratos,
-seguridad (gitleaks, osv-scanner, hadolint, zizmor, política de contenedores) y despliegue completo de prueba con
-*smoke test*. Permisos mínimos (`permissions: {}` y solo lectura por job), acciones fijadas por SHA, ningún
+seguridad (gitleaks, osv-scanner, hadolint, zizmor, shellcheck, política de contenedores) y el mismo flujo de
+entrega que se usa en local: `./run.sh staging` → `./run.sh production`, más la negativa a promover código que no
+pasó staging. Así el CI prueba `run.sh`, `deploy.sh` y la promoción, no solo el arranque del stack. Permisos mínimos (`permissions: {}` y solo lectura por job), acciones fijadas por SHA, ningún
 secreto. `scripts/check-workflow-runners.sh` falla si un workflow intenta usar un runner que no sea de GitHub o un
 workflow reutilizable de otro repositorio.
 
@@ -48,13 +49,21 @@ workflow reutilizable de otro repositorio.
 |---|---|
 | `./run.sh up` / `down` | Entorno de desarrollo (`b2b-orders-dev`) y su *smoke test* |
 | `./run.sh test` | Pruebas de los tres servicios dentro de contenedores |
-| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<commit>`, despliega `b2b-orders-staging` y ejecuta el *smoke test*. Si pasa, añade la etiqueta `staging-verified-<commit>` |
-| `./run.sh production [commit]` | Despliega en `b2b-orders-production` las **mismas** imágenes, solo si tienen `staging-verified-<commit>`. No construye |
+| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<versión>` desde `git archive HEAD`, despliega `b2b-orders-staging` y ejecuta el *smoke test*. Si pasa, añade la etiqueta `staging-verified-<versión>` |
+| `./run.sh production [ref]` | Despliega en `b2b-orders-production` las etiquetas `staging-verified-<versión>` del código de `ref` (por defecto `HEAD`). No construye |
 
-- `staging` exige un árbol de trabajo limpio, para que la etiqueta identifique de verdad el código.
+- **Versión = árbol de código de git** (`HEAD^{tree}` abreviado a 12 caracteres), no el commit. El merge de
+  `release` en `main` crea un commit nuevo con el mismo árbol, así que production en `main` encuentra lo que pasó
+  staging en `release`; si el código difiere, se niega. Mismo principio que `verified-tree` en ADR-004.
+- `staging` exige un árbol de trabajo limpio y construye desde `git archive HEAD`: los archivos ignorados nunca
+  entran en una imagen. Antes de construir borra la marca previa de esa versión, para que un intento fallido no
+  deje una marca que apunte a otra imagen.
+- `production` despliega la propia etiqueta `staging-verified-<versión>`, no `:<versión>`: esa etiqueta solo se
+  crea tras un staging correcto, mientras que `:<versión>` cambia en cada build.
 - `scripts/deploy.sh` mantiene el *rollback* de los cuatro servicios (fallo de salud, *smoke test* o Ctrl+C) y la
-  negativa a desplegar con el proyecto antiguo `b2b-orders` activo. Acepta etiquetas locales por commit o imágenes
-  fijadas por *digest*; nunca `latest`.
+  negativa a desplegar con el proyecto antiguo `b2b-orders` activo. Acepta etiquetas locales por versión
+  (con o sin `staging-verified-`) o imágenes fijadas por *digest*; nunca `latest`.
+- Portable: bash 3.2 (macOS), Linux y Git Bash en Windows; `shellcheck` en CI.
 
 ### 3. Ramas
 
