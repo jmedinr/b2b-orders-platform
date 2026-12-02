@@ -150,7 +150,7 @@ jobs:
       - name: Secrets (gitleaks)
         run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact --exit-code 1 /repo
       - name: Dependencies (osv-scanner)
-        run: docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 scan source -r /src
+        run: docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 scan source --config /src/osv-scanner.toml -r /src   # dated exceptions only (RS-11)
       - name: Dockerfiles (hadolint)
         run: |
           for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile infra/ci-runner/Dockerfile; do

@@ -1,0 +1,27 @@
+# osv-scanner exceptions (RS-11). Policy: Critical/High with an available fix must be fixed; anything else may be
+# excepted ONLY with a reason and an expiry date. When ignoreUntil passes, CI fails again and the exception must be
+# re-evaluated (fixed, or renewed with a new reason). Never add an exception without an expiry.
+
+# glob and minimatch: development-only dependencies of clients-api (Jest coverage via test-exclude, @nestjs/cli).
+# They are not part of the runtime image (`npm audit --omit=dev` is clean) and the fixes require major versions that
+# the upstream packages do not accept yet. Dependabot will bring the upstream updates.
+
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-01-02T00:00:00Z
+reason = "glob (dev only, via @nestjs/cli and test-exclude); not in the runtime image; fix needs upstream update"
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-01-02T00:00:00Z
+reason = "glob (dev only, via @nestjs/cli); not in the runtime image; fix requires glob 14 (major), upstream pin"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-01-02T00:00:00Z
+reason = "minimatch (dev only, via test-exclude and glob); not in the runtime image; fix requires minimatch 11 (major)"
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-01-02T00:00:00Z
+reason = "minimatch (dev only, via test-exclude and glob); not in the runtime image; fix requires minimatch 11 (major)"
