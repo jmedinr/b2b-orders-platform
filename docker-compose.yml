@@ -82,10 +82,16 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       TOPIC_PARTITIONS: ${TOPIC_PARTITIONS:-3}
       TOPIC_REPLICATION_FACTOR: 1
+    # Same hardening as the long-running services except restart (it is a one-shot job).
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
     pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: "no"
 
   mongodb:
@@ -100,6 +106,9 @@ services:
     volumes:
       - mongo-data:/data/db
     # The entrypoint starts as root and drops to the mongodb user (gosu); keep only what that needs.
+    # DAC_OVERRIDE is required too: the healthcheck runs mongosh as root with HOME=/data/db (owned by mongodb);
+    # without it the node turns unhealthy after a restart with existing data (verified 2026-12-02).
+    # mongod itself runs as uid 999 with no effective capabilities.
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE]
     healthcheck:

@@ -90,11 +90,13 @@ clients-api ──healthy──────────────────�
   ejecución y con tamaño máximo), sin *capabilities* y con `no-new-privileges`;
 - límites de CPU, memoria y procesos, y rotación de logs;
 - apagado controlado: cada servicio drena conexiones con un timeout (`SHUTDOWN_TIMEOUT`) menor que su
-  `stop_grace_period`, así nunca recibe SIGKILL en un apagado normal.
+  `stop_grace_period`, así hoy un apagado normal no llega a SIGKILL. En `order-processor` el timeout aplica a
+  cada fase del ciclo de vida de Spring: cuando se añadan los *listeners* de Kafka habrá más fases, y el
+  `stop_grace_period` se dimensionará como fases × timeout.
 
 **Infraestructura:**
-- Kafka y MongoDB corren sin *capabilities*. MongoDB conserva las 4 que necesita su *entrypoint* para bajar
-  de root a su propio usuario.
+- Kafka corre sin *capabilities*. MongoDB conserva solo las 4 que necesitan su *entrypoint* (para bajar de root
+  a su propio usuario) y su *healthcheck*. `mongod` corre sin *capabilities* efectivas.
 - Tienen límites de CPU, memoria y procesos, y 30 s de gracia para cerrar logs y *checkpoints*.
 - `kafka-init` corre sin *capabilities* y con `no-new-privileges`.
 
@@ -142,8 +144,13 @@ Los tres servicios escriben una línea JSON por evento con el mismo esquema:
 {"timestamp": "2026-12-02T06:31:05.142Z", "level": "INFO", "service": "products-api", "message": "server started", "...": "contexto"}
 ```
 
-`level` usa `DEBUG`, `INFO`, `WARN`, `ERROR` (y `TRACE`, `FATAL` donde aplique). `correlationId` se añadirá con el
-primer endpoint de negocio.
+- `level` usa `DEBUG`, `INFO`, `WARN`, `ERROR` (y `TRACE`, `FATAL` donde aplique).
+- `timestamp` es ISO-8601 en UTC. La precisión de la fracción varía: milisegundos en Go y NestJS, nanosegundos en
+  Java. Los consumidores de logs deben parsearlo como fecha, no ordenarlo como texto.
+- `order-processor` añade `logger` y `thread` como contexto.
+- `correlationId` se añadirá con el primer endpoint de negocio.
+
+Cada servicio tiene una prueba que falla si su salida se aparta del esquema.
 
 ## Configuración
 
