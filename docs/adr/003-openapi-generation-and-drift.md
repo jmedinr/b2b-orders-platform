@@ -72,7 +72,7 @@ contrato. Los stubs WireMock del consumidor **no** dependen de ellos: se constru
        oasdiff breaking "/tmp/base/$spec" "$spec" --fail-on ERR
      fi
      ```
-   - La versión de `oasdiff` se fija en CI. Dos **casos canario** sobre un contrato 3.1, cada uno con una rotura
+   - La imagen de `oasdiff` se fija por *digest* en CI (ver "Consecuencias"). Dos **casos canario** sobre un contrato 3.1, cada uno con una rotura
      conocida que **debe** hacer fallar el control:
      1. Eliminar un campo obligatorio de la respuesta. Demuestra que `--fail-on` funciona.
      2. Una rotura que solo existe en sintaxis 3.1, por ejemplo restringir un parámetro de entrada de
@@ -123,10 +123,19 @@ ese esquema común, para que los tres no diverjan.
     transformador o *middleware* que complete el campo.
   - La configuración por defecto añade un campo `$schema` a los cuerpos de respuesta y una cabecera `Link`. Se
     desactivan; si no, la primera exportación ya no sería idéntica al contrato acordado.
-- **Soporte de OpenAPI 3.1 en `oasdiff`: no verificado todavía.** `oasdiff` se apoya en `kin-openapi`, cuyo soporte
-  de 3.1 ha sido parcial. Lo resuelve el caso canario del CI.
-  - Si el canario no falla como debe, ambos servicios exportan en 3.0.3: Huma ofrece una salida "degradada" a 3.0
-    (a confirmar en la versión fijada).
+- **Soporte de OpenAPI 3.1 en `oasdiff`: verificado el 2026-12-02** sobre el contrato real de `products-api`, con la
+  imagen `tufin/oasdiff@sha256:5e6d21b8a51c7154c8a50ea794bec1e6e5b1a5f9d4e3fded3637391b9ff75da2` (versión `079357f`):
+
+  | Caso | Detección | Código de salida |
+  |---|---|---|
+  | Campo obligatorio de respuesta pasa a opcional + valor eliminado de un enum, con `--fail-on ERR` | `response-property-became-optional`, `request-parameter-enum-value-removed` | 1 |
+  | El mismo caso **sin** `--fail-on` | Los mismos errores | **0** (confirma que el flag es imprescindible) |
+  | Solo 3.1: parámetro `type: ["string", "null"]` → `type: "string"` | `request-parameter-became-not-nullable` | 1 |
+  | Control: especificaciones idénticas | Sin cambios | 0 |
+
+  CI usa esa imagen fijada por *digest* y conserva ambos canarios: una actualización de la herramienta que pierda
+  soporte de 3.1 se detecta igual. Si eso ocurre, la alternativa es exportar en 3.0.3 (Huma ofrece una salida
+  degradada a 3.0, a confirmar en la versión fijada).
 - El formato del YAML lo decide el generador: los *diffs* pueden ser ruidosos (orden, estilo), aunque no haya cambio
   semántico. `oasdiff` es el juez del significado; `git diff` solo detecta que algo cambió.
 - `clients-api` y `products-api` pueden emitir versiones de OpenAPI distintas (3.0 frente a 3.1).
