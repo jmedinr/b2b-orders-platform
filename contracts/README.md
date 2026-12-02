@@ -154,8 +154,10 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 1. Lint de OpenAPI y validación de los JSON Schema.
 2. Los ejemplos validan (o fallan, si son `invalid`) contra su esquema.
 3. Detección de cambios incompatibles contra `main`:
-   - OpenAPI: `oasdiff breaking <base> <revisión> --fail-on ERR` (sin `--fail-on` devuelve 0 aunque haya roturas),
-     más un caso canario con una rotura conocida que debe fallar.
+   - OpenAPI (`scripts/check-openapi-breaking.sh`, ejecutable también en local con solo Docker):
+     `oasdiff breaking <base> <revisión> --fail-on ERR` (sin `--fail-on` devuelve 0 aunque haya roturas),
+     más dos casos canario en `canaries/openapi/` con roturas conocidas que deben detectarse (una solo existe en
+     sintaxis 3.1).
    - Eventos: los ejemplos de versiones previas deben seguir validando.
 4. Proveedores:
    - `products-api` valida sus errores contra `common/problem.yaml`.
