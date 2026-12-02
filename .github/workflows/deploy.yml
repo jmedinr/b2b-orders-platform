@@ -1,0 +1,238 @@
+# Continuous deployment to the LOCAL Docker (ADR-004).
+#
+#   push to release -> full CI -> build + publish to GHCR -> deploy "staging" + smoke test (testing env)
+#                   -> ONLY if staging passed: tag the same digests as verified-tree-<source tree hash>
+#   push to main    -> resolve verified-tree-<hash> for this exact source tree -> deploy "production"
+#
+# main never builds or tests: it promotes digests that passed staging. If this source tree never passed staging,
+# there is no verified tag and the deployment fails on purpose.
+#
+# Only this workflow targets the self-hosted runner. ci.yml checks that (detective); the runner's job-started hook
+# refuses any other job (preventive, cannot be changed from a branch). See RS-18a.
+name: deploy
+
+on:
+  push:
+    branches: [release, main]
+
+permissions: {}
+
+# Serializes deployments per branch without interrupting the running one. GitHub keeps at most one PENDING run per
+# group: with several quick pushes, intermediate runs are cancelled and only the latest is deployed.
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  # GHCR requires lowercase; the repository name is checked in each job that uses it.
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+  DIGEST_PATTERN: '^sha256:[0-9a-f]{64}$'
+
+jobs:
+  ci:
+    if: github.ref_name == 'release'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: build and publish images
+    if: github.ref_name == 'release'
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tree: ${{ steps.tree.outputs.hash }}
+      products-api: ${{ steps.products-api.outputs.digest }}
+      clients-api: ${{ steps.clients-api.outputs.digest }}
+      order-processor: ${{ steps.order-processor.outputs.digest }}
+      kafka-init: ${{ steps.kafka-init.outputs.digest }}
+    steps:
+      - name: Registry name must be lowercase
+        run: '[ "$IMAGE_PREFIX" = "$(printf %s "$IMAGE_PREFIX" | tr "[:upper:]" "[:lower:]")" ] || { echo "::error::GHCR needs a lowercase repository name"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Source tree hash (promotion key)
+        id: tree
+        run: echo "hash=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: products-api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: products-api
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/products-api:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/products-api:sha-${{ github.sha }}
+      - id: clients-api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: clients-api
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/clients-api:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/clients-api:sha-${{ github.sha }}
+      - id: order-processor
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: order-processor
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/order-processor:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/order-processor:sha-${{ github.sha }}
+      - id: kafka-init
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/kafka
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/kafka-init:tree-${{ steps.tree.outputs.hash }}
+            ${{ env.IMAGE_PREFIX }}/kafka-init:sha-${{ github.sha }}
+
+  promote:
+    name: find images verified on staging
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      products-api: ${{ steps.resolve.outputs.products-api }}
+      clients-api: ${{ steps.resolve.outputs.clients-api }}
+      order-processor: ${{ steps.resolve.outputs.order-processor }}
+      kafka-init: ${{ steps.resolve.outputs.kafka-init }}
+    steps:
+      - name: Registry name must be lowercase
+        run: '[ "$IMAGE_PREFIX" = "$(printf %s "$IMAGE_PREFIX" | tr "[:upper:]" "[:lower:]")" ] || { echo "::error::GHCR needs a lowercase repository name"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve verified digests for this source tree
+        id: resolve
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          for svc in products-api clients-api order-processor kafka-init; do
+            ref="${IMAGE_PREFIX}/${svc}:verified-tree-${tree}"
+            digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>/dev/null | jq -r '.digest // empty' || true)"
+            if ! [[ "$digest" =~ $DIGEST_PATTERN ]]; then
+              echo "::error::$svc has no image verified on staging for this source tree. Changes reach main only through release, and only after staging passes."
+              exit 1
+            fi
+            echo "$svc=$digest" >> "$GITHUB_OUTPUT"
+            echo "$svc -> $digest"
+          done
+
+  deploy:
+    name: deploy to local Docker
+    needs: [publish, promote]
+    if: >-
+      !cancelled() &&
+      (needs.publish.result == 'success' || needs.promote.result == 'success')
+    runs-on: [self-hosted, b2b-deploy]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      PRODUCTS_API_DIGEST: ${{ needs.publish.outputs.products-api || needs.promote.outputs.products-api }}
+      CLIENTS_API_DIGEST: ${{ needs.publish.outputs.clients-api || needs.promote.outputs.clients-api }}
+      ORDER_PROCESSOR_DIGEST: ${{ needs.publish.outputs.order-processor || needs.promote.outputs.order-processor }}
+      KAFKA_INIT_DIGEST: ${{ needs.publish.outputs.kafka-init || needs.promote.outputs.kafka-init }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR (read-only, ephemeral token)
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+      - name: Deploy by digest
+        run: |
+          export PRODUCTS_API_IMAGE="${IMAGE_PREFIX}/products-api@${PRODUCTS_API_DIGEST}"
+          export CLIENTS_API_IMAGE="${IMAGE_PREFIX}/clients-api@${CLIENTS_API_DIGEST}"
+          export ORDER_PROCESSOR_IMAGE="${IMAGE_PREFIX}/order-processor@${ORDER_PROCESSOR_DIGEST}"
+          export KAFKA_INIT_IMAGE="${IMAGE_PREFIX}/kafka-init@${KAFKA_INIT_DIGEST}"
+          bash scripts/deploy.sh "$TARGET"
+      - name: Log out
+        if: always()
+        run: docker logout "$REGISTRY"
+
+  verify:
+    name: mark images as verified on staging
+    needs: [publish, deploy]
+    # Explicit status check: without it GitHub adds an implicit success() over the whole needs chain, and the
+    # skipped `promote` job (an ancestor through `deploy`) would skip this job on every release run.
+    if: >-
+      !cancelled() && github.ref_name == 'release' &&
+      needs.publish.result == 'success' && needs.deploy.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      TREE: ${{ needs.publish.outputs.tree }}
+      PRODUCTS_API_DIGEST: ${{ needs.publish.outputs.products-api }}
+      CLIENTS_API_DIGEST: ${{ needs.publish.outputs.clients-api }}
+      ORDER_PROCESSOR_DIGEST: ${{ needs.publish.outputs.order-processor }}
+      KAFKA_INIT_DIGEST: ${{ needs.publish.outputs.kafka-init }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Tag the digests deployed and smoke-tested on staging
+        run: |
+          set -euo pipefail
+          [[ "$TREE" =~ ^[0-9a-f]{40,64}$ ]] || { echo "::error::invalid tree hash"; exit 1; }
+          for pair in "products-api:$PRODUCTS_API_DIGEST" "clients-api:$CLIENTS_API_DIGEST" \
+                      "order-processor:$ORDER_PROCESSOR_DIGEST" "kafka-init:$KAFKA_INIT_DIGEST"; do
+            svc="${pair%%:*}"; digest="${pair#*:}"
+            [[ "$digest" =~ $DIGEST_PATTERN ]] || { echo "::error::invalid digest for $svc"; exit 1; }
+            docker buildx imagetools create -t "${IMAGE_PREFIX}/${svc}:verified-tree-${TREE}" "${IMAGE_PREFIX}/${svc}@${digest}"
+            echo "$svc@$digest verified for tree $TREE"
+          done
+
+  cleanup:
+    name: prune old images
+    needs: verify
+    if: ${{ !cancelled() && github.ref_name == 'release' && needs.verify.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    strategy:
+      matrix:
+        package: [products-api, clients-api, order-processor, kafka-init]
+    steps:
+      # Keeps the 30 newest versions per package. A verified image waiting for promotion longer than 30 releases
+      # would be pruned and the promotion would fail closed (documented in ADR-004).
+      - uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        with:
+          package-name: b2b-orders-platform/${{ matrix.package }}
+          package-type: container
+          min-versions-to-keep: 30
