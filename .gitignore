@@ -1,0 +1,37 @@
+# --- Secrets / local env (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- OS / IDE ---
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# --- Java / Maven ---
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+hs_err_pid*
+
+# --- Go ---
+bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# --- Node / NestJS ---
+node_modules/
+dist/
+coverage/
+npm-debug.log*
+
+# --- Flutter (optional extension) ---
+.dart_tool/
+build/
