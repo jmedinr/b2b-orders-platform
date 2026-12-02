@@ -3,8 +3,10 @@
 # Every exception is listed here on purpose, with its reason in docker-compose.yml: anything else fails.
 set -eu
 
-# --profile qa: the QA suite can also run on the host, so it must meet the same policy.
+# The model includes the "qa" profile: the QA suite is not part of a deployment, but it runs on the host against
+# one, so it must meet the same hardening. The deployment model (no profiles) is checked separately below.
 model="$(docker compose -f docker-compose.yml --profile qa config --format json)"
+deployment_model="$(COMPOSE_PROFILES='' docker compose -f docker-compose.yml config --format json)"
 
 check() {   # check <description> <jq filter that returns the offending services, one per line>
   offenders="$(printf '%s' "$model" | jq -r "$2")"
@@ -37,5 +39,15 @@ check "no Docker socket mounted into the stack" \
   '.services | to_entries[] | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | .key' || status=1
 check "published ports bind to 127.0.0.1 only" \
   '.services | to_entries[] | select([.value.ports[]? | .host_ip // ""] | any(. != "127.0.0.1")) | .key' || status=1
+
+if printf '%s' "$deployment_model" | jq -e '.services | has("qa-e2e")' >/dev/null; then
+  echo "FAIL  the QA suite (qa-e2e) must not be part of the deployment model: qa-e2e"
+  status=1
+else
+  echo "OK    the QA suite is excluded from the deployment model"
+fi
+check "our own images are never pulled from a registry (pull_policy never)" \
+  '.services | to_entries[] | select(.key | IN("products-api","clients-api","order-processor","kafka-init","qa-e2e"))
+   | select(.value.pull_policy != "never") | .key' || status=1
 
 exit "$status"

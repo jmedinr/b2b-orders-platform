@@ -51,7 +51,17 @@ for entry in $SERVICES; do
   fi
 done
 
+# shellcheck source=lib/fault-gate.sh
+. scripts/lib/fault-gate.sh
+
+# The QA suite is a Compose profile that deployments must never start, whatever COMPOSE_PROFILES the shell has.
+export COMPOSE_PROFILES=""
 compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$DEPLOY_COMPOSE_FILE" "$@"; }
+deployment_services="$(compose config --services)"
+if printf '%s\n' "$deployment_services" | grep -qx "qa-e2e"; then
+  echo "qa-e2e is part of the deployment model; the QA suite must stay behind its Compose profile" >&2
+  exit 2
+fi
 
 # Before environments had their own project names, everything ran as "b2b-orders" on ports 808x. A leftover of that
 # stack would make the first production deployment fail on busy ports with nothing to roll back to.
@@ -102,33 +112,40 @@ rollback() {
 }
 trap 'echo "== Deployment interrupted" >&2; rollback; exit 130' INT TERM
 
-# --pull missing: our images are local builds tagged by commit; infrastructure images keep their exact tags.
+# Our images have pull_policy never in the Compose file, so a local tag can never be satisfied from a registry
+# image of the same name. Images pinned by digest are immutable, so those (and only those) are pulled explicitly.
+for entry in $SERVICES; do
+  var="${entry#*:}"
+  if [[ "${!var}" =~ $DIGEST_REF_PATTERN ]] && ! docker image inspect "${!var}" >/dev/null 2>&1; then
+    docker pull "${!var}" || { echo "cannot pull ${!var}" >&2; exit 1; }
+  fi
+done
+
+# Infrastructure images (Kafka, MongoDB) keep their exact tags and are pulled when missing.
 if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
   compose ps -a
   rollback
   exit 1
 fi
 
-# T-35: fault injection must be off in production. Reads the configuration of the RUNNING containers, so it
-# also catches a value that came from somewhere other than this script. A service that does not define the
-# variable (yet) counts as off.
-fault_injection_services_not_off() {
-  local svc container env_list value
-  for svc in $FAULT_INJECTION_SERVICES; do
-    container="$(compose ps -q "$svc" 2>/dev/null | head -n 1 || true)"
-    [ -n "$container" ] || { echo "$svc (no running container)"; continue; }
-    env_list="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container")" \
-      || { echo "$svc (cannot inspect its configuration)"; continue; }
-    value="$(printf '%s\n' "$env_list" | sed -n 's/^FAULT_INJECTION_ENABLED=//p')"
-    [ "${value:-false}" = "false" ] || echo "$svc (FAULT_INJECTION_ENABLED=${value})"
-  done
-}
-
+# T-35: fault injection must be off in production. The gate reads the configuration of ALL containers of each
+# service (scripts/lib/fault-gate.sh, tested by scripts/test-fault-gate.sh). It checks configuration, not behaviour.
 if [ "$TARGET" = production ]; then
-  offenders="$(fault_injection_services_not_off)"
+  # shellcheck disable=SC2086   # FAULT_INJECTION_SERVICES is a word list on purpose
+  offenders="$(fault_gate_offenders "$COMPOSE_PROJECT_NAME" $FAULT_INJECTION_SERVICES)"
   if [ -n "$offenders" ]; then
     echo "Production gate failed: fault injection is not off in: ${offenders}" >&2
     rollback
+    # shellcheck disable=SC2086
+    offenders="$(fault_gate_offenders "$COMPOSE_PROJECT_NAME" $FAULT_INJECTION_SERVICES)"
+    if [ -n "$offenders" ]; then
+      # Rolling back did not fix it (or there was nothing to roll back to): never leave it serving.
+      echo "== Still not off after rollback: ${offenders}" >&2
+      echo "$offenders" | while read -r offender _; do
+        [ "$offender" = "" ] || compose stop "$offender" >&2 || true
+      done
+      echo "== Offending services stopped; manual intervention needed" >&2
+    fi
     exit 1
   fi
   echo "   production gate: fault injection is off in $FAULT_INJECTION_SERVICES"
