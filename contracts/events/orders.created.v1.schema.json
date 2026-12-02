@@ -2,7 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:b2b-orders:event:orders.created.v1",
   "title": "orders.created.v1",
-  "description": "Order submitted by a distributor. Owner: order intake (producer). Consumer: order-processor. Kafka key MUST equal orderId. Rules not expressible here and enforced by the consumer: productId unique within items; key == orderId. Monetary numbers must be parsed as decimals, never binary floating point.",
+  "description": "Order submitted by a distributor. Owner: order intake (producer). Consumer: order-processor. Kafka key should be orderId: a non-null key different from orderId is rejected; a null key is accepted and flagged. Rules not expressible here and enforced by the consumer: productId unique within items; key == orderId when present. Monetary numbers must be parsed as decimals, never binary floating point.",
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Same identifier format as the internal APIs, so an invalid id fails event validation instead of becoming a 400 from an API."
+    }
+  },
   "type": "object",
   "required": ["eventId", "eventVersion", "orderId", "market", "currency", "clientId", "items"],
   "properties": {
@@ -15,27 +22,32 @@
     "eventVersion": {
       "type": "integer",
       "minimum": 1,
-      "description": "Revision of the order. Higher version = full replacement. Required by order-processor (stricter than the minimum validations of the challenge) because stale detection depends on it."
+      "description": "Revision of the order. Higher version = full replacement. Required by agreement with the contract owner (stricter than the minimum validations of the challenge) because stale detection depends on it."
     },
     "occurredAt": {
       "type": "string",
       "format": "date-time",
       "description": "Informational. Ordering is defined by eventVersion, not by time."
     },
-    "orderId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "orderId": { "$ref": "#/$defs/identifier" },
     "market": { "type": "string", "enum": ["MX", "CO", "PE"] },
     "currency": { "type": "string", "enum": ["MXN", "COP", "PEN"] },
-    "clientId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "clientId": { "$ref": "#/$defs/identifier" },
     "channel": { "type": "string", "maxLength": 32 },
     "items": {
       "type": "array",
       "minItems": 1,
+      "maxItems": 100,
       "items": {
         "type": "object",
         "required": ["productId", "quantity", "unitPrice"],
         "properties": {
-          "productId": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "quantity": { "type": "integer", "minimum": 1 },
+          "productId": { "$ref": "#/$defs/identifier" },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Whole number of units. 24.0 is accepted (JSON Schema treats it as an integer); 24.5 is not."
+          },
           "unitPrice": { "type": "number", "minimum": 0 }
         },
         "additionalProperties": true

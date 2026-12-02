@@ -34,10 +34,10 @@ El diseño se juzga por cómo se comporta cuando algo falla, no por el happy pat
 | # | Supuesto | Consecuencia en el diseño |
 |---|---|---|
 | S1 | Los productores publican con `key = orderId`. Kafka garantiza orden **por partición**, no global. | Los eventos de un pedido se procesan en secuencia en el caso normal. **No** se confía solo en eso: rebalanceos y consumidores "zombi" pueden solapar procesamiento, así que la garantía final está en MongoDB. |
-| S2 | `eventVersion` es **obligatorio**, entero `≥ 1`. Es una extensión sobre las validaciones mínimas del enunciado. | Sin versión no se puede distinguir un evento nuevo de uno obsoleto. Un evento sin versión es error de validación. |
+| S2 | `eventVersion` es **obligatorio**, entero `≥ 1`. Es una extensión sobre las validaciones mínimas del enunciado y, como `orders.created.v1` pertenece al productor, se **acuerda con su dueño** (volver obligatorio un campo es un cambio incompatible para los productores). | Sin versión no se puede distinguir un evento nuevo de uno obsoleto. Un evento sin versión es error de validación. |
 | S3 | Una `eventVersion` mayor representa una **revisión completa** del pedido (no un delta). | La nueva versión se reprocesa de cero y reemplaza el resultado anterior. Se publica un nuevo `orders.processed.v1`. |
 | S4 | Dos eventos con el mismo `orderId` y `eventVersion` pero distinto `eventId` son una **violación del contrato del productor**. | Gana el primero que persiste. El segundo no modifica el estado y va a la DLT con categoría `VERSION_CONFLICT` para que sea visible. |
-| S5 | La clave del mensaje Kafka debe coincidir con `orderId` del payload. | Si no coinciden: error de validación. Un `orderId` en una partición incorrecta rompería la garantía de orden. |
+| S5 | El enunciado solo *recomienda* `key = orderId`; se acuerda con el equipo productor como parte del contrato. | Clave **no nula y distinta** de `orderId` → error de validación (rompería el orden por pedido). Clave **nula** → se acepta con log de advertencia y métrica `orders_null_key_total`: la corrección no depende del orden de Kafka sino de MongoDB. |
 | S6 | Moneda única por pedido; `unitPrice` está expresado en esa moneda. | Los importes se calculan sin conversión. |
 | S7 | Todos los importes se redondean a 2 decimales con `HALF_UP`, incluido COP. | Regla del enunciado, aplicada de forma uniforme. |
 | S8 | Un producto existente pero no comercializado en el mercado del pedido se responde con `404 PRODUCT_NOT_AVAILABLE_IN_MARKET`. | Se trata como inexistente → rechazo de negocio con razón explícita. |
@@ -48,6 +48,10 @@ El diseño se juzga por cómo se comporta cuando algo falla, no por el happy pat
 | S13 | `occurredAt` es informativo; el orden lo define `eventVersion`. | Se usa para medir latencia extremo a extremo, no para decidir. |
 | S14 | Red interna sin autenticación entre servicios en el entorno local. | En producción: mTLS o *service mesh* e identidad de servicio. Fuera de alcance. |
 | S15 | Los servicios satélite usan datos semilla en memoria. | Repositorios detrás de interfaces; reemplazarlos por una base de datos no cambia handlers ni contratos. |
+| S16 | Los datos semilla incluyen el cliente `CLI-99821` (MX, `WHOLESALE`, `GENERAL`) y los productos `PRD-001` y `PRD-008` como `STANDARD` en MX. | Con ellos, la entrada de ejemplo del enunciado produce exactamente las cifras de su ejemplo de salida, que se usan como *golden test*. |
+| S17 | Si fallan varias reglas de elegibilidad, la razón es la de mayor prioridad: `CLIENT_NOT_FOUND` > `CLIENT_BLOCKED` > `CLIENT_MARKET_MISMATCH` > `PRODUCT_NOT_FOUND` > `PRODUCT_NOT_AVAILABLE_IN_MARKET` > `PRODUCT_DISCONTINUED`. | Resultado determinista. `productIds` lista todos los productos que fallan esa regla. Un pedido rechazado no se calcula: `totals = null`. |
+| S18 | `quantity` debe ser entera: `24.0` se acepta (JSON Schema la considera entera) y `24.5` no. Máximo 100 ítems por pedido. | Contrato y consumidor validan lo mismo; el máximo acota las llamadas HTTP por pedido. |
+| S19 | `orderId`, `clientId` y `productId` cumplen `^[A-Za-z0-9_-]{1,64}$`, igual en el evento y en las APIs. | Un identificador inválido es error de validación del evento (no se persiste), en lugar de un 400 de la API convertido en fallo técnico. |
 
 ---
 
@@ -193,7 +197,7 @@ sequenceDiagram
     U->>U: dominio: elegibilidad + cálculo
     U->>M: escritura condicional atómica (publication=PENDING)
     U->>O: send(orders.processed.v1).get(timeout)
-    U->>M: publication=PUBLISHED
+    U->>M: publication=PUBLISHED (solo si publication.eventId no cambió)
     L-->>K: commit del offset (al retornar sin excepción)
 ```
 
@@ -201,16 +205,16 @@ sequenceDiagram
 
 | Categoría | Ejemplos | ¿Reintento? | Estado persistido | Salida |
 |---|---|---|---|---|
-| Validación | JSON inválido, campo obligatorio ausente, `items` vacío, `productId` repetido, `quantity` ≤ 0 o no entero, `unitPrice` < 0, mercado no soportado, moneda ≠ mercado, clave ≠ `orderId` | No | Ninguno (no es un pedido procesado) | DLT `VALIDATION_ERROR` |
+| Validación | JSON inválido, campo obligatorio ausente, `items` vacío, `productId` repetido, `quantity` ≤ 0 o no entero, `unitPrice` < 0, mercado no soportado, moneda ≠ mercado, clave no nula ≠ `orderId`, identificador con caracteres no permitidos, más de 100 ítems | No | Ninguno (no es un pedido procesado) | DLT `VALIDATION_ERROR` |
 | Conflicto de versión | Mismo `orderId` + `eventVersion`, distinto `eventId` | No | Sin cambios | DLT `VERSION_CONFLICT` |
 | Duplicado / obsoleto | Mismo `eventId`; versión menor que la vigente | No | Sin cambios | Ninguna (log + métrica). Si el duplicado está `PENDING`, se republica |
 | Rechazo de negocio | Cliente `BLOCKED`, producto `DISCONTINUED`, mercado del cliente ≠ mercado del pedido | No | `REJECTED` + `reason` | `orders.processed.v1` |
 | Recurso inexistente | 404 **con cuerpo del contrato** (`CLIENT_NOT_FOUND`, `PRODUCT_NOT_FOUND`, `PRODUCT_NOT_AVAILABLE_IN_MARKET`) | No | `REJECTED` + `reason` | `orders.processed.v1` |
-| Externo transitorio | 429, 500, 502, 503, timeout, conexión rechazada | Sí, hasta agotar intentos | `TECHNICAL_FAILURE` si se agotan | DLT `EXTERNAL_TRANSIENT_EXHAUSTED` |
+| Externo transitorio | 429, 500, 502, 503, 504, timeout, conexión rechazada, presupuesto por pedido vencido | Sí, hasta agotar intentos | `TECHNICAL_FAILURE` si se agotan | DLT `EXTERNAL_TRANSIENT_EXHAUSTED` |
 | Externo definitivo | 400, 401, 403, 404 **sin** cuerpo del contrato, cuerpo ilegible, enum desconocido | No | `TECHNICAL_FAILURE` | DLT `EXTERNAL_DEFINITIVE_ERROR` |
-| Persistencia | MongoDB no disponible o timeout | Sí, **sin límite**, con backoff | — | Ninguna: la partición se bloquea y se alerta |
-| Publicación | Kafka no confirma el envío | Sí, **sin límite**, con backoff | Queda `PENDING` | Ninguna: la partición se bloquea y se alerta |
-| Inesperado | Excepción no clasificada (bug) | 3 veces | — | DLT `UNEXPECTED_ERROR` |
+| Persistencia transitoria | MongoDB no disponible, timeout, sin primario | Sí, **sin límite**, backoff máx. 30 s | — | Ninguna: la partición se bloquea y se alerta |
+| Publicación transitoria | Kafka no confirma el envío (timeout, broker no disponible) | Sí, **sin límite**, backoff máx. 30 s | Queda `PENDING` | Ninguna: la partición se bloquea y se alerta |
+| Inesperado o infraestructura permanente | Bug, `RecordTooLargeException`, error de serialización o autorización, `WriteError` de MongoDB distinto de E11000 | 3 intentos en total | Puede quedar `PENDING` (ver §7) | DLT `UNEXPECTED_ERROR` |
 
 **Por qué un 404 sin cuerpo de contrato no es "inexistente".** Una URL mal configurada o un *gateway* también
 devuelven 404. Si se interpretara como "el producto no existe", un error de despliegue rechazaría pedidos válidos
@@ -235,10 +239,13 @@ re-entrega del mensaje, porque el offset solo se confirma al final.
 | Read timeout | 1.5 s | Las APIs leen datos en memoria; 1.5 s ya es una anomalía |
 | Intentos por llamada | 3 en total (1 + 2 reintentos) | Absorbe fallos breves sin multiplicar carga |
 | Backoff | Exponencial, base 200 ms, ×3, con jitter aleatorio (≈200 ms, ≈600 ms) | Evita sincronizar reintentos (*thundering herd*) |
-| `Retry-After` en 429 | Se respeta hasta un máximo de 2 s | Más allá cuenta como intento agotado |
+| `Retry-After` en 429/503 | Se respeta (segundos o fecha HTTP), recortado a 2 s | Un valor mayor no se espera completo: se esperan 2 s y el intento cuenta |
 | Concurrencia por pedido | Máx. 8 llamadas simultáneas a `products-api` | Los virtual threads no limitan la concurrencia; sin límite, un pedido grande provoca sus propios 429 |
-| Presupuesto por pedido | 10 s | Peor caso real ≈ 7 s |
-| `max.poll.records` | 10 | 10 × 10 s = 100 s, por debajo de `max.poll.interval.ms` = 300 s; evita rebalanceos |
+| Presupuesto por pedido (HTTP) | 10 s, como *deadline* duro | Sin él, `Retry-After` o varias olas del semáforo superarían cualquier estimación. Al vencer: transitorio agotado |
+| MongoDB | `connectTimeoutMS` 2 s, `serverSelectionTimeoutMS` 3 s, `timeoutMS` 5 s por operación | Un MongoDB colgado no puede retener el hilo del consumidor |
+| Productor Kafka | `request.timeout.ms` 5 s, `delivery.timeout.ms` 12 s, `send().get(15 s)` | `get` > `delivery.timeout.ms` para recibir el error real del productor y no un timeout propio |
+| `max.poll.records` | 5 | Peor caso por registro ≈ 10 s (HTTP) + 3 × 5 s (MongoDB) + 15 s (Kafka) = 40 s; 5 × 40 s = 200 s, por debajo de `max.poll.interval.ms` = 300 s; evita rebalanceos |
+| Backoff del error handler | Exponencial, máx. 30 s entre intentos | Cada espera queda muy por debajo de `max.poll.interval.ms` |
 
 Los reintentos HTTP ocurren **solo dentro del adaptador HTTP**. La re-entrega de Kafka se reserva para fallos de
 infraestructura. Así no se multiplican capas de reintento (3 HTTP × N Kafka).
@@ -277,7 +284,8 @@ infraestructura. Así no se multiplican capas de reintento (3 HTTP × N Kafka).
 La garantía **no** se apoya en "leer y luego guardar". Se apoya en dos mecanismos de MongoDB:
 
 1. **Unicidad:** `_id = orderId`. Es imposible que existan dos documentos para el mismo pedido.
-2. **Escritura condicional atómica** (`updateOne` con `upsert`):
+2. **Escritura condicional atómica** (`replaceOne` con `upsert`). Es un reemplazo completo para no dejar campos
+   residuales de la versión anterior:
 
 ```js
 filter: {
@@ -287,23 +295,50 @@ filter: {
     { eventVersion: v, eventId: eId, status: "TECHNICAL_FAILURE" }       // reproceso de un fallo técnico
   ]
 }
-update: { $set: { ...documento completo, publication: { status: "PENDING", ... } } }
-options: { upsert: true }
+replacement: { _id: orderId, ...documento completo,
+               publication: { status: "PENDING", eventId: outEventId, payload: outEvent } }
+options: { upsert: true }            // writeConcern: majority (§7)
 ```
 
 - Si el documento no existe, el `upsert` lo crea.
 - Si existe y cumple el filtro, se reemplaza de forma atómica.
 - Si existe y **no** cumple el filtro, el `upsert` intenta insertar el mismo `_id` y MongoDB lanza
-  `DuplicateKeyException`. Esa excepción es la señal: "alguien más ya escribió un resultado igual o más nuevo".
-  Solo entonces se lee el documento vigente para **clasificar** qué pasó (no para decidir si escribir).
+  `DuplicateKeyException` (E11000).
+
+**E11000 no siempre significa "ya hay algo igual o más nuevo".** Si dos *upserts* compiten por un pedido que aún no
+existe (por ejemplo, un consumidor zombi con v1 y el nuevo dueño de la partición con v2), uno recibe E11000 aunque
+el documento ganador sea **más viejo**. MongoDB no reintenta este caso por su cuenta, porque el filtro no es una
+igualdad pura sobre `_id`. Por eso, tras E11000:
+
+1. Se relee el documento vigente desde el primario.
+2. Si **ahora cumple** el predicado (`current.eventVersion < v`, o mismo `eventId` en `TECHNICAL_FAILURE`), se
+   reintenta la escritura condicional. Es un bucle acotado a 3 vueltas: cada vuelta implica que otro escritor avanzó.
+3. Si no lo cumple, se **clasifica** con la tabla siguiente. La lectura sirve para clasificar, nunca para decidir
+   si escribir.
 
 ### Comportamiento en los tres casos del enunciado
 
-| Caso | Detección | Resultado |
+| Caso | Detección (tras E11000 y relectura) | Resultado |
 |---|---|---|
-| 1. Mismo `eventId` repetido (secuencial o simultáneo) | `DuplicateKey` y `current.eventId == eventId` | No hay segundo efecto de negocio. Si el documento sigue `PENDING`, se republica el **mismo** evento de salida. Commit. |
-| 2. Distinto `eventId`, mismo `orderId` y `eventVersion` | `DuplicateKey`, misma versión, otro `eventId` | El primero que escribió gana; el estado no cambia. El segundo va a la DLT `VERSION_CONFLICT`. Commit. |
-| 3. Versión menor después de una mayor | `DuplicateKey` y `current.eventVersion > v` | Se descarta como obsoleto (log `STALE` + métrica). Nunca sobrescribe. Commit. |
+| 1. Mismo `eventId` repetido (secuencial o simultáneo) | `current.eventId == eventId` y `status ≠ TECHNICAL_FAILURE` | No hay segundo efecto de negocio. Si el documento sigue `PENDING`, se republica el **mismo** evento de salida. Commit. |
+| 2. Distinto `eventId`, mismo `orderId` y `eventVersion` | Misma versión, otro `eventId` | El primero que escribió gana; el estado no cambia. El segundo va a la DLT `VERSION_CONFLICT`. Commit. |
+| 3. Versión menor después de una mayor | `current.eventVersion > v` | Se descarta como obsoleto (log `STALE` + métrica). Nunca sobrescribe. Commit. |
+| Inserción simultánea ganada por una versión menor | `current.eventVersion < v` | Se reintenta la escritura (paso 2). |
+
+### Fallo técnico de una versión nueva sobre un resultado ya publicado
+
+Si v1 quedó `APPROVED` o `REJECTED` y publicado, y v2 termina en `TECHNICAL_FAILURE`, **no** se reemplaza el
+documento. Los consumidores solo conocen el resultado de v1 (los fallos técnicos no se publican, S12); borrar su
+*snapshot* haría divergir la fuente de verdad de lo publicado. En su lugar:
+
+- Una actualización condicional (`{_id, eventVersion: {$lt: v}}`) registra
+  `lastTechnicalFailure: { eventId, eventVersion, reason, failedAt }`.
+- No toca `status`, `eventVersion` ni `publication`.
+- El mensaje va a la DLT.
+
+Como `eventVersion` sigue en v1, un *replay* de v2 vuelve a cumplir el filtro `$lt` y se procesa con normalidad.
+`TECHNICAL_FAILURE` como `status` solo se persiste cuando el pedido no tiene un resultado terminal previo
+(`APPROVED` o `REJECTED`).
 
 **Lectura previa como optimización.** Antes de llamar a las APIs se lee el documento por `_id`. Si ya revela un
 duplicado, obsoleto o conflicto, se evita trabajo HTTP inútil. Esta lectura puede quedar desactualizada bajo
@@ -320,12 +355,22 @@ complejidad.
   **sin excepción**, después de persistir y publicar.
 - Resultados manejados (aprobado, rechazado, DLT enviado, duplicado, obsoleto, conflicto) → el listener retorna
   normal → commit.
-- Fallo de infraestructura (MongoDB, publicación en Kafka) → excepción → `DefaultErrorHandler` con backoff
-  exponencial **sin límite de intentos**: hace *seek* y reintenta el mismo registro. Se configura así de forma
-  explícita porque, por defecto, al agotar reintentos el handler **salta el registro y confirma su offset**, lo que
-  perdería el pedido.
-- Error inesperado → 3 reintentos → DLT `UNEXPECTED_ERROR` → commit. Así un bug no bloquea la partición para siempre
-  (*poison pill*).
+- Fallo **transitorio** de infraestructura → excepción → `DefaultErrorHandler` con backoff exponencial (máx. 30 s
+  entre intentos) y **sin límite de intentos**: hace *seek* y reintenta el mismo registro.
+  - Se configura así de forma explícita porque, por defecto, al agotar reintentos el handler **salta el registro y
+    confirma su offset**, lo que perdería el pedido.
+  - Solo entran aquí excepciones transitorias enumeradas:
+    - de MongoDB: `MongoTimeoutException`, `MongoSocketException`, `MongoNotPrimaryException`, `MongoWriteConcernException`;
+    - de Kafka: `TimeoutException`, `RetriableException`.
+  - El backoff por tipo de excepción se implementa con `setBackOffFunction`.
+- Cualquier otra excepción → 3 intentos en total → DLT `UNEXPECTED_ERROR` → commit.
+  - Incluye errores permanentes de infraestructura: `RecordTooLargeException`, serialización, autorización, o un
+    `WriteError` de MongoDB distinto de E11000.
+  - Así ni un bug ni un error permanente bloquean la partición para siempre (*poison pill*).
+  - El envío a la DLT lo hace el **mismo publicador propio** que el resto de categorías: un
+    `ConsumerRecordRecoverer` que delega en `DeadLetterPort`.
+  - No se usa el `DeadLetterPublishingRecoverer` por defecto, que añade cabeceras `kafka_dlt-*` con el *stack trace*
+    y no las `x-*` del contrato.
 
 ---
 
@@ -337,8 +382,17 @@ escritura de un documento es atómica, así que estado y evento pendiente se con
 multi-documento ni CDC**. El `eventId` de salida se genera una sola vez y se persiste: una republicación produce un
 mensaje **idéntico** que los consumidores pueden deduplicar.
 
-Secuencia: (1) escritura condicional con `PENDING` → (2) `send().get(timeout)` con productor idempotente y
-`acks=all` → (3) `PUBLISHED` → (4) commit del offset.
+Secuencia:
+
+1. Escritura condicional con `PENDING`.
+2. `send().get(15 s)` con productor idempotente y `acks=all`.
+3. `PUBLISHED` **condicional**: `updateOne({_id, "publication.eventId": outEventId, "publication.status": "PENDING"}, ...)`.
+   Así un proceso lento nunca marca como publicado un documento que otro ya reemplazó por una versión nueva.
+4. Commit del offset.
+
+**Precondición:** MongoDB como *replica set* (de un nodo en Compose) con `writeConcern: majority` y lecturas de
+clasificación desde el primario. Con `w:1`, un *failover* podría revertir una escritura `PENDING` cuyo evento ya se
+publicó, y aparecería un evento sin pedido.
 
 | Si el proceso muere o falla en… | Estado resultante | Recuperación |
 |---|---|---|
@@ -349,8 +403,14 @@ Secuencia: (1) escritura condicional con `PENDING` → (2) `send().get(timeout)`
 
 Estados inconsistentes que pide evitar el enunciado:
 
-- **Pedido persistido sin evento:** transitorio. Se resuelve por re-entrega porque el offset no se confirma hasta `PUBLISHED`.
-- **Evento publicado sin pedido persistido:** imposible; siempre se persiste antes de publicar.
+- **Pedido persistido sin evento:** transitorio. Se resuelve por re-entrega porque el offset no se confirma hasta
+  `PUBLISHED`.
+  - Única excepción: un error no transitorio después del paso (1) va a la DLT `UNEXPECTED_ERROR` y confirma el
+    offset, dejando el documento `PENDING`.
+  - Para que no quede oculto, el gauge `orders_publication_pending` con alerta por antigüedad es parte del
+    **alcance obligatorio**. El *relay* que lo republica sigue siendo opcional.
+- **Evento publicado sin pedido persistido:** imposible con la precondición anterior; siempre se persiste (con
+  mayoría) antes de publicar.
 - **Más de un efecto de negocio por pedido:** imposible; un solo documento por `orderId` con escritura condicional.
   Lo que sí puede ocurrir es la **re-publicación idéntica** del mismo evento de salida (*at-least-once* hacia
   consumidores), deduplicable por `eventId`.
@@ -383,9 +443,13 @@ para la corrección (la re-entrega ya recupera), pero cubre una intervención ma
   campo opcional, cambiar el significado de un código HTTP. Se versiona en la ruta (`/v2/products/...`) o en el
   tópico (`orders.created.v2`).
 - **Consumidores tolerantes:** ignorar campos desconocidos (Jackson `FAIL_ON_UNKNOWN_PROPERTIES=false`).
-  Un **enum desconocido** en un campo que afecta el cálculo (`taxCategory`, `taxRegime`) **no** se tolera en
-  silencio: se trata como error definitivo, porque calcular impuestos con una categoría desconocida es peor que no
-  procesar.
+  Un **enum desconocido** en un campo que decide el resultado (`taxCategory`, `taxRegime`, `status` de cliente o
+  producto, `segment`) **no** se tolera en silencio: se trata como error definitivo, porque decidir con un valor
+  desconocido es peor que no procesar.
+  - Agregar un valor a esos enums no exige una nueva versión, pero sí **coordinación**: primero se despliega el
+    consumidor que lo soporta y solo después el proveedor lo emite.
+  - En la salida, los consumidores de `orders.processed.v1` deben tolerar valores nuevos de `reason.code` y tratarlos
+    como un rechazo genérico.
 
 ### Coordinación entre equipos (*expand and contract*)
 
@@ -420,10 +484,15 @@ Ningún cambio incompatible se despliega sin que el consumidor haya aprobado el 
 |---|---|---|---|
 | Doble procesamiento por duplicados o rebalanceos | Dos efectos de negocio | `_id = orderId` + escritura condicional | Test de concurrencia con dos hilos contra MongoDB real |
 | Versión obsoleta sobrescribe una nueva | Estado incorrecto | Filtro `$lt` atómico | Test E2E v2 → v1 |
+| Dos versiones de un pedido nuevo se insertan a la vez (zombi tras rebalanceo) | La versión nueva se clasifica como obsoleta y se pierde | Relectura tras E11000 y reintento acotado | Test con dos hilos que insertan v1 y v2 a la vez |
+| Un proceso lento marca `PUBLISHED` sobre una versión nueva | El evento de la versión nueva no se publica nunca | `PUBLISHED` condicional a `publication.eventId` | Test del adaptador MongoDB |
+| Un fallo técnico de v2 borra el resultado publicado de v1 | La fuente de verdad diverge de lo publicado | `lastTechnicalFailure` sin tocar el resultado vigente | Test E2E v1 aprobado → v2 con API caída |
+| Error no transitorio tras persistir `PENDING` | Pedido persistido sin evento | Gauge y alerta obligatorios de `PENDING`; *relay* opcional | Alerta en el entorno |
 | Pérdida de pedido al agotar reintentos de infraestructura | Pedido desaparece | `DefaultErrorHandler` sin límite para infraestructura | Test E2E con MongoDB detenido |
 | Rebalanceo por procesamiento lento | Re-entregas en cascada | Presupuesto por pedido + `max.poll.records=10` | Métrica de rebalanceos y lag |
 | Precisión decimal | Diferencias contables | `BigDecimal` de extremo a extremo: Jackson `USE_BIG_DECIMAL_FOR_FLOATS`, `Decimal128` en MongoDB (Spring Data guarda `BigDecimal` como texto por defecto) | Tests de redondeo + test de persistencia que verifica el tipo BSON |
-| `quantity` decimal truncada a entero | Pedido calculado con cantidad incorrecta | Desactivar `ACCEPT_FLOAT_AS_INT` y validar explícitamente | Test de validación con `24.5` |
+| `quantity` decimal truncada a entero | Pedido calculado con cantidad incorrecta | Leer `quantity` como decimal y exigir parte fraccionaria cero (`24.0` válida, `24.5` inválida), coherente con JSON Schema | Tests con `24.0` y `24.5` |
+| Timeouts de infraestructura ausentes | Un MongoDB o Kafka colgado supera `max.poll.interval.ms` y provoca un rebalanceo | Timeouts explícitos de MongoDB y del productor; `max.poll.records=5` | Revisión de configuración + test con MongoDB detenido |
 | Pinning de virtual threads (`synchronized` en librerías, Java 21) | Pérdida de throughput | Medir con `-Djdk.tracePinnedThreads`; condición de revisión en ADR-001 | Prueba de carga opcional |
 | Avalancha a la DLT durante una caída de una API | Muchos `TECHNICAL_FAILURE`, *replay* manual | Reintentos acotados; propuesta de pausar el consumer ante tasa de error alta | Alerta por tasa de DLT |
 | 404 por error de despliegue interpretado como "no existe" | Rechazos masivos incorrectos | Solo 404 con `code` del contrato es negocio | Test de adaptador con 404 sin cuerpo |
@@ -435,19 +504,24 @@ Ningún cambio incompatible se despliega sin que el consumidor haya aprobado el 
 
 | Nivel | Herramientas | Qué demuestra |
 |---|---|---|
-| Unitarias de dominio (`order-processor`) | JUnit 5, tests parametrizados, AssertJ | Matriz mercado × categoría fiscal; exención por régimen; descuento mayorista en el umbral (19, 20, 21 unidades); redondeo `HALF_UP` por línea y suma de importes redondeados; elegibilidad y razones; validaciones y casos límite. **Golden test** con el ejemplo del enunciado (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11). |
+| Unitarias de dominio (`order-processor`) | JUnit 5, tests parametrizados, AssertJ | Matriz mercado × categoría fiscal; exención por régimen; descuento mayorista en el umbral (19, 20, 21 unidades); redondeo `HALF_UP` por línea y suma de importes redondeados; elegibilidad y razones; validaciones y casos límite. **Golden test** con las cifras del ejemplo de salida del enunciado (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11). El enunciado aclara que ese ejemplo no es el resultado esperado de su entrada; las cifras cuadran con un cliente `WHOLESALE` de régimen `GENERAL` y ambos productos `STANDARD` en MX, y los datos semilla se definen así a propósito (S16). |
 | Arquitectura | ArchUnit | El dominio no depende de infraestructura |
 | Aplicación | JUnit 5 + *fakes* en memoria de los puertos | Orquestación y clasificación de resultados sin infraestructura |
 | Adaptador HTTP | WireMock | Timeouts, 429 con `Retry-After`, 5xx, 404 con y sin contrato, enum desconocido, número de intentos |
-| Adaptador MongoDB | Testcontainers MongoDB | Escritura condicional, `Decimal128`, índices; **concurrencia real**: dos hilos con `CountDownLatch` envían el mismo evento, y luego dos eventos con la misma versión |
-| Integración extremo a extremo | Testcontainers Kafka + MongoDB, WireMock, Awaitility | Happy path; rechazo; duplicado; conflicto; obsoleto; transitorio agotado → DLT; definitivo → DLT; reanudación de publicación `PENDING` |
+| Adaptador MongoDB | Testcontainers MongoDB | Escritura condicional, `Decimal128`, índices; **concurrencia real**: dos hilos con `CountDownLatch` envían el mismo evento; dos eventos con la misma versión; dos inserciones simultáneas de v1 y v2 de un pedido nuevo. `PUBLISHED` condicional |
+| Integración extremo a extremo | Testcontainers Kafka + MongoDB, WireMock, Awaitility | Happy path; rechazo; duplicado; conflicto; obsoleto; transitorio agotado → DLT; definitivo → DLT; reanudación de publicación `PENDING`; fallo técnico de v2 sobre v1 aprobado; cabeceras de la DLT conforme al contrato |
 | `products-api` | `testing`, `httptest`, tablas de casos | Servicio, validación, errores, cancelación de contexto, handler |
 | `clients-api` | Jest, Supertest | Servicio, validación, filtro de errores, endpoint |
 
 **Simulación de fallos en el entorno completo** (entregable obligatorio): ambas APIs incluyen identificadores
-semilla especiales (por ejemplo `PRD-FAIL-503`, `PRD-SLOW`, `CLI-FAIL-429`) que solo se activan con
-`FAULT_INJECTION_ENABLED=true` (desactivado por defecto). Así los fallos se pueden demostrar con Docker Compose, no
-solo con WireMock.
+semilla especiales que solo se activan con `FAULT_INJECTION_ENABLED=true` (desactivado por defecto):
+
+| Tipo | Identificadores | Respuesta |
+|---|---|---|
+| Transitorio | `PRD-FAIL-503`, `CLI-FAIL-429`, `PRD-SLOW` | 503; 429 con `Retry-After`; respuesta más lenta que el read timeout |
+| Definitivo | `PRD-FAIL-404-RAW`, `PRD-FAIL-ENUM`, `CLI-FAIL-400` | 404 sin `code` del contrato; `taxCategory` desconocida; 400 |
+
+Así los fallos transitorios y definitivos se pueden demostrar con Docker Compose, no solo con WireMock.
 
 ---
 
@@ -483,7 +557,7 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
 | **1. Servicios satélite** | `products-api`: dominio, repositorio y semilla → handler y errores → health, apagado controlado, Dockerfile. `clients-api`: módulo, servicio y repositorio → controller, validación y filtro → health, Dockerfile. Docker Compose con Kafka (KRaft), MongoDB, tópicos y ambas APIs | `go test`, `npm test`, `curl` a ambas APIs dentro de Compose |
 | **2. Dominio de `order-processor`** | Scaffold Spring Boot + regla ArchUnit → validación → cálculo → elegibilidad → caso de uso con puertos y *fakes* | JUnit y ArchUnit en verde, sin infraestructura |
 | **3. Adaptadores (slice vertical)** | HTTP con timeouts y reintentos → MongoDB con escritura condicional → Kafka (listener, publisher, DLT) → E2E happy path y rechazo → `order-processor` en Compose + script para publicar un evento de ejemplo | Testcontainers en verde; flujo manual de punta a punta en Compose |
-| **4. Robustez y cierre** | E2E de duplicado, conflicto y obsoleto → E2E de fallos (transitorio, definitivo, reanudación `PENDING`) → logs estructurados con MDC y transiciones → CI (build, tests, lint, contratos, gitleaks) → README, notas de implementación y uso de IA | Suite completa en verde; CI en verde |
+| **4. Robustez y cierre** | E2E de duplicado, conflicto y obsoleto → E2E de fallos (transitorio, definitivo, reanudación `PENDING`) → logs estructurados con MDC y transiciones → gauge y alerta de `PENDING` → CI (build, tests, lint, contratos, gitleaks) → README, notas de implementación y uso de IA | Suite completa en verde; CI en verde |
 | **5. Opcionales** (en orden) | Relay de `PENDING` → métricas con Micrometer → validación de respuestas contra OpenAPI en los proveedores → `GET /orders/{orderId}` + Flutter → caché de productos con TTL → prueba de carga | Cada una con su propia prueba |
 
 ---
@@ -510,6 +584,8 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
   "totals": { "grossSubtotal": 1836.00, "discount": 25.56, "netSubtotal": 1810.44,
               "tax": 289.67, "grandTotal": 2100.11 },
   "reason": null,                          // { code, detail, productIds? } si REJECTED o TECHNICAL_FAILURE
+  "lastTechnicalFailure": null,            // { eventId, eventVersion, reason, failedAt }: fallo de una versión nueva
+                                           // que no reemplazó el resultado vigente (§6)
   "receivedAt": "2026-09-18T15:42:10.512Z",
   "processedAt": "2026-09-18T15:42:10.947Z",
   "trace": { "correlationId": "…", "topic": "orders.created.v1", "partition": 1, "offset": 4521,
@@ -531,7 +607,7 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
 | `{ eventId: 1 }` | Diagnóstico: buscar por el evento recibido |
 | `{ status: 1, processedAt: -1 }` | Consultas operativas por estado |
 | `{ "client.clientId": 1, processedAt: -1 }` | Historial por distribuidor |
-| `{ "publication.status": 1, processedAt: 1 }` parcial donde `status = PENDING` | Detección y *relay* de publicaciones pendientes |
+| `{ "publication.status": 1, processedAt: 1 }` con `partialFilterExpression: { "publication.status": "PENDING" }` | Gauge y alerta de publicaciones pendientes; *relay* opcional |
 
 Los índices se crean al arrancar mediante un inicializador idempotente (`createIndex` no falla si ya existe).
 `schemaVersion` permite leer documentos antiguos y migrar de forma perezosa cuando cambie el esquema.
@@ -560,7 +636,9 @@ Nunca se registran payloads completos, nombres de clientes ni *stack traces* en 
 | `orders_dlt_total` | counter | `category` | Volumen y tipo de fallos |
 | `order_processing_duration` | timer | `status` | Latencia del worker |
 | `order_end_to_end_lag` | timer | — | `processedAt − occurredAt` |
-| `orders_publication_pending` | gauge | — | Pedidos persistidos sin publicar |
+| `orders_publication_pending` | gauge | — | Pedidos persistidos sin publicar. **Obligatoria**, con alerta si alguno supera 60 s |
+| `infra_retries_total` | counter | `resource` = `mongodb`, `kafka` | Particiones bloqueadas por infraestructura |
+| `orders_null_key_total` | counter | — | Productores que publican sin clave |
 | `kafka_consumer_lag` | gauge | `partition` | Atascos o bloqueos de partición |
 
 **Cómo investigar un pedido que "se envió" pero no aparece aprobado ni rechazado**

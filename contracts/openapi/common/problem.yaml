@@ -28,6 +28,8 @@ components:
           description: |
             Stable machine-readable error code. Consumers branch on `code`, never on `title` or `detail`.
             Business 404s are only recognised when `code` is one of the documented not-found codes.
+            Known codes: INVALID_PARAMETER, PRODUCT_NOT_FOUND, PRODUCT_NOT_AVAILABLE_IN_MARKET,
+            CLIENT_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE (see contracts/README.md).
           examples: [PRODUCT_NOT_FOUND]
         correlationId:
           type: string
@@ -60,7 +62,7 @@ components:
         maxLength: 64
   responses:
     BadRequest:
-      description: Invalid request parameters. Definitive, never retried.
+      description: Invalid request parameters (code INVALID_PARAMETER). Definitive, never retried.
       headers:
         X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
       content:
@@ -70,8 +72,13 @@ components:
       description: Temporary rate limit. Retryable; honour Retry-After when present.
       headers:
         Retry-After:
-          description: Seconds to wait before retrying.
-          schema: { type: integer }
+          description: Seconds to wait or an HTTP-date (RFC 9110). Consumers cap the wait at 2 s.
+          schema:
+            oneOf:
+              - type: integer
+                minimum: 0
+              - type: string
+                description: HTTP-date, e.g. "Wed, 21 Oct 2026 07:28:00 GMT"
         X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
       content:
         application/problem+json:

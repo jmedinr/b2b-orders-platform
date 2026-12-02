@@ -24,8 +24,9 @@ Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.vali
 - **Correlación:** `X-Correlation-Id` se propaga y se devuelve en la respuesta. `order-processor` envía el `eventId`
   del evento entrante como `X-Correlation-Id` y el `orderId` como `X-Order-Id`.
 - **Tolerancia:** los consumidores ignoran campos desconocidos. **Excepción:** un valor de enum desconocido en un
-  campo que afecta el cálculo (`taxCategory`, `taxRegime`, `status`, `segment`) es un error definitivo, no se
-  "adivina".
+  campo que decide el resultado (`taxCategory`, `taxRegime`, `status` de cliente o producto, `segment`) es un error
+  definitivo, no se "adivina".
+- **Identificadores:** `orderId`, `clientId` y `productId` cumplen `^[A-Za-z0-9_-]{1,64}$` en todos los contratos.
 - **Montos:** números JSON con 2 decimales; se parsean como decimal (`BigDecimal`), nunca como `double`.
 - **Fechas:** ISO-8601 en UTC.
 
@@ -38,21 +39,24 @@ Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.vali
 | 404 | `PRODUCT_NOT_AVAILABLE_IN_MARKET` | Existe pero no se vende en ese mercado | Rechazo de negocio → `REJECTED` |
 | 404 | `CLIENT_NOT_FOUND` | El cliente no existe | Rechazo de negocio → `REJECTED` |
 | 404 | *(otro o sin cuerpo)* | Ruta inexistente, *gateway*, despliegue erróneo | Definitivo → `TECHNICAL_FAILURE` + DLT |
-| 429 | `RATE_LIMITED` | Límite temporal | Reintentable; respeta `Retry-After` (máx. 2 s) |
-| 500 / 502 / 503 | `INTERNAL_ERROR` / — / `SERVICE_UNAVAILABLE` | Fallo transitorio | Reintentable |
+| 429 | `RATE_LIMITED` | Límite temporal | Reintentable; espera `Retry-After` recortado a 2 s |
+| 500 / 502 / 503 / 504 | `INTERNAL_ERROR` / — / `SERVICE_UNAVAILABLE` / — | Fallo transitorio | Reintentable |
 | — | — | Timeout o conexión rechazada | Reintentable |
 | 401 / 403 | — | Autenticación o autorización | Definitivo → `TECHNICAL_FAILURE` + DLT |
 
-Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈600 ms). Al agotarse:
-`TECHNICAL_FAILURE` + DLT `EXTERNAL_TRANSIENT_EXHAUSTED`.
+Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈600 ms), dentro de un presupuesto de
+10 s por pedido. Al agotarse: `TECHNICAL_FAILURE` + DLT `EXTERNAL_TRANSIENT_EXHAUSTED`.
 
 ---
 
 ## `orders.created.v1`
 
-- **Clave:** `orderId` (obligatorio que coincida con el payload).
-- **Obligatorios:** `eventId`, `eventVersion` (≥ 1), `orderId`, `market`, `currency`, `clientId`, `items` (≥ 1).
-- **Reglas que JSON Schema no expresa** y valida el consumidor: `productId` único dentro de `items`; clave del mensaje = `orderId`.
+- **Clave:** `orderId` (el enunciado la recomienda; se acuerda con el productor). Clave no nula distinta de
+  `orderId` → `VALIDATION_ERROR`. Clave nula → se acepta con advertencia y métrica.
+- **Obligatorios:** `eventId`, `eventVersion` (≥ 1, por acuerdo con el dueño del contrato), `orderId`, `market`,
+  `currency`, `clientId`, `items` (1 a 100).
+- **Reglas que JSON Schema no expresa** y valida el consumidor: `productId` único dentro de `items`; clave del
+  mensaje = `orderId` cuando no es nula.
 - **Semántica de versión:** mismo `eventId` = re-entrega; versión mayor = revisión completa; misma versión con otro
   `eventId` = violación del contrato (DLT `VERSION_CONFLICT`).
 
@@ -61,7 +65,11 @@ Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈6
 - **Clave:** `orderId`. Solo `APPROVED` y `REJECTED`.
 - **Entrega *at-least-once*:** una republicación lleva el **mismo** `eventId`; los consumidores deduplican por `eventId`.
 - `eventVersion` refleja la versión del pedido de origen, para que los consumidores descarten resultados obsoletos.
-- `totals` es `null` si el pedido se rechazó antes de poder calcularse (p. ej. cliente inexistente).
+- `totals` está presente en `APPROVED` y es siempre `null` en `REJECTED`: un pedido rechazado no se calcula.
+- Si fallan varias reglas, `reason.code` es la de mayor prioridad: `CLIENT_NOT_FOUND` > `CLIENT_BLOCKED` >
+  `CLIENT_MARKET_MISMATCH` > `PRODUCT_NOT_FOUND` > `PRODUCT_NOT_AVAILABLE_IN_MARKET` > `PRODUCT_DISCONTINUED`;
+  `reason.productIds` lista todos los productos que fallan esa regla.
+- Los consumidores deben tolerar valores nuevos de `reason.code` (tratarlos como rechazo genérico).
 
 ## `orders.processing.dlt`
 
@@ -82,8 +90,12 @@ Mensajes que `order-processor` no pudo procesar. **Payload:** los bytes original
 | `x-component` | Sí | `order-processor` |
 | `x-correlation-id` | Sí | Para cruzar con logs |
 
-Los errores de persistencia y de publicación **no** van a la DLT: bloquean la partición y se reintentan hasta que
-la infraestructura se recupera (ver [ADR-002](../docs/adr/002-persistence-publication-consistency.md)).
+Todas las categorías, incluida `UNEXPECTED_ERROR`, se escriben con el mismo publicador propio. No se usa el
+recoverer por defecto de Spring Kafka, que añadiría cabeceras `kafka_dlt-*` con el *stack trace*.
+
+Los errores **transitorios** de persistencia y de publicación **no** van a la DLT: bloquean la partición y se
+reintentan hasta que la infraestructura se recupera. Los errores permanentes de infraestructura sí van, como
+`UNEXPECTED_ERROR` (ver [ADR-002](../docs/adr/002-persistence-publication-consistency.md)).
 
 ---
 
@@ -93,7 +105,8 @@ la infraestructura se recupera (ver [ADR-002](../docs/adr/002-persistence-public
 |---|---|---|
 | Agregar campo opcional | Sí | Misma versión |
 | Agregar endpoint | Sí | Misma versión |
-| Agregar valor a un enum que afecta el cálculo | **No** | Coordinar con consumidores antes de emitirlo |
+| Agregar valor a un enum que decide el resultado | Sin nueva versión, **con coordinación** | Primero se despliega el consumidor que lo soporta; después el proveedor lo emite |
+| Agregar valor a `reason.code` de la salida | Sí | Los consumidores deben tolerarlo |
 | Eliminar o renombrar campo, cambiar tipo o semántica | **No** | Nueva versión en paralelo (`/v2/...`, `orders.created.v2`) |
 | Volver obligatorio un campo opcional | **No** (para productores) | Nueva versión |
 

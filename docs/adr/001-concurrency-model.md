@@ -23,7 +23,7 @@ Restricciones:
 |---|---|---|
 | **Reactivo** (WebFlux + Reactor + `WebClient`) | Muy pocos hilos; *backpressure* nativo | Alta carga cognitiva; *stack traces* poco útiles; el contexto de logs (MDC) requiere propagación manual; riesgo de bloquear un *event loop* con una llamada bloqueante accidental. El driver reactivo de MongoDB y Reactor Kafka añaden aún más superficie. |
 | **Platform threads con pool fijo** | Imperativo y conocido | Cada llamada HTTP en espera ocupa un hilo de SO; el paralelismo por pedido queda limitado por el tamaño del pool, que hay que dimensionar y vigilar |
-| **Virtual threads** (Java 21) + `RestClient` síncrono | Código imperativo y lineal; esperar red es barato; el MDC funciona sin trucos porque cada tarea es un hilo | *Pinning* si una librería bloquea dentro de `synchronized` (Java 21); los virtual threads **no** limitan la concurrencia por sí solos |
+| **Virtual threads** (Java 21) + `RestClient` síncrono | Código imperativo y lineal; esperar red es barato; el MDC sigue siendo un `ThreadLocal` y basta con copiarlo al lanzar cada tarea, sin propagación reactiva | *Pinning* si una librería bloquea dentro de `synchronized` (Java 21); los virtual threads **no** limitan la concurrencia por sí solos |
 
 ## Decisión
 
@@ -37,8 +37,14 @@ Dos niveles de concurrencia, cada uno con su mecanismo:
    del cliente y las de productos. Un `Semaphore` limita a 8 las llamadas simultáneas a `products-api` por pedido.
    Al cerrar el *executor* (éxito, error o presupuesto agotado) se cancelan las tareas pendientes.
 
-Parámetros asociados: timeout de conexión 500 ms, de lectura 1.5 s, 3 intentos con backoff exponencial y jitter,
-presupuesto de 10 s por pedido y `max.poll.records=10` (peor caso ≈ 100 s por lote, por debajo de 300 s).
+Parámetros asociados (detalle en la propuesta, §5):
+
+- HTTP: timeout de conexión 500 ms, de lectura 1.5 s, 3 intentos con backoff exponencial y jitter, y un presupuesto
+  de 10 s por pedido como *deadline* duro.
+- MongoDB: `timeoutMS` de 5 s.
+- Productor Kafka: `send().get(15 s)`.
+- `max.poll.records=5`: el peor caso es ≈ 40 s por registro, unos 200 s por lote, por debajo de los 300 s de
+  `max.poll.interval.ms`.
 
 Se descarta `StructuredTaskScope`: en Java 21 es *preview* y exige `--enable-preview`.
 

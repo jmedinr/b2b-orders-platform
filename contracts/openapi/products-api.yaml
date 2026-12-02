@@ -49,14 +49,7 @@ paths:
                 sku: BEB-600-PET
                 status: ACTIVE
                 taxCategory: STANDARD
-        "400":
-          description: |
-            Invalid productId or market (code INVALID_PARAMETER). Definitive.
-          headers:
-            X-Correlation-Id: { $ref: "./common/problem.yaml#/components/headers/XCorrelationId" }
-          content:
-            application/problem+json:
-              schema: { $ref: "./common/problem.yaml#/components/schemas/Problem" }
+        "400": { $ref: "./common/problem.yaml#/components/responses/BadRequest" }
         "404":
           description: |
             Business not-found. `code` is PRODUCT_NOT_FOUND (unknown product) or

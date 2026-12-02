@@ -35,7 +35,7 @@
           "additionalProperties": true
         }
       ],
-      "description": "Sum of the already-rounded line amounts. Null when the order was rejected before it could be priced."
+      "description": "Sum of the already-rounded line amounts. Present for APPROVED; always null for REJECTED (rejected orders are not priced)."
     },
     "reason": {
       "oneOf": [
@@ -46,6 +46,7 @@
           "properties": {
             "code": {
               "type": "string",
+              "description": "Highest-priority failed rule: CLIENT_NOT_FOUND > CLIENT_BLOCKED > CLIENT_MARKET_MISMATCH > PRODUCT_NOT_FOUND > PRODUCT_NOT_AVAILABLE_IN_MARKET > PRODUCT_DISCONTINUED. Consumers must tolerate new codes and treat them as a generic rejection.",
               "enum": [
                 "CLIENT_NOT_FOUND",
                 "CLIENT_BLOCKED",
@@ -70,7 +71,7 @@
     },
     {
       "if": { "properties": { "status": { "const": "REJECTED" } } },
-      "then": { "properties": { "reason": { "type": "object" } } }
+      "then": { "properties": { "reason": { "type": "object" }, "totals": { "type": "null" } } }
     }
   ],
   "additionalProperties": true
