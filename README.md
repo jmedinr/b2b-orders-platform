@@ -319,8 +319,11 @@ feature/* ──PR──▶ release ──PR──▶ main
    Revisarlos o borrarlos en *Actions*.
 4. **Paquetes de GHCR** del diseño anterior: su visibilidad es independiente de la del repositorio. Borrarlos en
    *Packages* (o confirmar que siguen privados).
-5. **Protección de ramas** (*Settings → Branches*) en `release` y `main`: PR obligatorio, check `ci` en verde y
-   revisión de CODEOWNERS. Sin esto, los controles del CI son solo detectivos: un PR puede modificarlos.
+5. **Protección de ramas** (*Settings → Branches*) en `release` y `main`: PR obligatorio, revisión de CODEOWNERS y
+   como *required status checks* los 6 jobs de `ci.yml` (se eligen por nombre de job, no de workflow):
+   `products-api (Go)`, `clients-api (NestJS)`, `order-processor (Java)`, `contracts`, `security` y
+   `deployment test (staging → production)`. Sin esto, los controles del CI son solo detectivos: un PR puede
+   modificarlos.
 6. ***Actions → General***:
    - *Fork pull request workflows*: **Require approval for all external contributors** (el valor por defecto solo lo
      pide a quien contribuye por primera vez).
