@@ -81,6 +81,32 @@ jobs:
       - name: Vulnerabilities (runtime dependencies)
         run: npm audit --omit=dev --audit-level=high
 
+  e2e:
+    name: e2e suite (typecheck, lint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck (strict)
+        run: npm run typecheck
+      - name: Lint (zero warnings)
+        run: npm run lint:ci
+      - name: Vulnerabilities (all dependencies, the suite is tooling only)
+        run: npm audit --audit-level=high
+
   order-processor:
     name: order-processor (Java)
     runs-on: ubuntu-24.04
@@ -158,7 +184,7 @@ jobs:
         run: docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 scan source --config /src/osv-scanner.toml -r /src   # dated exceptions only (RS-11)
       - name: Dockerfiles (hadolint)
         run: |
-          for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile; do
+          for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile e2e/Dockerfile; do
             echo "== $f"
             docker run --rm -i hadolint/hadolint:v2.15.1 hadolint --failure-threshold warning - < "$f"
           done
@@ -180,7 +206,7 @@ jobs:
   # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
   deployment-test:
     name: deployment test (staging → production)
-    needs: [products-api, clients-api, order-processor]
+    needs: [products-api, clients-api, order-processor, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -191,6 +217,9 @@ jobs:
           persist-credentials: false
       - name: Staging (build from git archive, deploy, smoke test, mark verified)
         run: ./run.sh staging
+      - name: QA end-to-end (staging)
+        # Separate from the deployment: the suite runs against the stack that just passed its smoke test.
+        run: ./run.sh e2e staging
       - name: Free staging (one stack at a time on the runner)
         run: ./run.sh down staging
       - name: Production (promote the verified images)

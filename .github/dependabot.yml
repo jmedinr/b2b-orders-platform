@@ -11,7 +11,7 @@ updates:
       actions: { patterns: ["*"] }
 
   - package-ecosystem: docker
-    directories: [/products-api, /clients-api, /order-processor, /infra/kafka]
+    directories: [/products-api, /clients-api, /order-processor, /infra/kafka, /e2e]
     target-branch: release
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
@@ -35,6 +35,12 @@ updates:
     cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
     groups:
       nestjs: { patterns: ["@nestjs/*"] }
+
+  - package-ecosystem: npm
+    directory: /e2e
+    target-branch: release
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }   # never adopt a release in its first week (malicious publishes are usually pulled fast)
 
   - package-ecosystem: maven
     directory: /order-processor
