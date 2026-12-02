@@ -1,0 +1,109 @@
+# Contratos de la plataforma
+
+Fuente única de verdad de los contratos entre componentes. Se acuerdan **antes** de programar, cada uno tiene
+un propietario y cualquier cambio pasa por PR con aprobación del propietario y de sus consumidores.
+
+| Contrato | Tipo | Propietario | Consumidores | Archivo |
+|---|---|---|---|---|
+| `orders.created.v1` | Evento Kafka | Productor de pedidos (fuera de alcance) | `order-processor` | [`events/orders.created.v1.schema.json`](events/orders.created.v1.schema.json) |
+| `orders.processed.v1` | Evento Kafka | `order-processor` | Sistemas aguas abajo | [`events/orders.processed.v1.schema.json`](events/orders.processed.v1.schema.json) |
+| `orders.processing.dlt` | Evento Kafka | `order-processor` | Operación / soporte | [Sección DLT](#ordersprocessingdlt) |
+| Products API | HTTP | `products-api` | `order-processor` | [`openapi/products-api.yaml`](openapi/products-api.yaml) |
+| Clients API | HTTP | `clients-api` | `order-processor` | [`openapi/clients-api.yaml`](openapi/clients-api.yaml) |
+| Error HTTP | Estándar transversal | Tech Lead | Todos | [`openapi/common/problem.yaml`](openapi/common/problem.yaml) |
+
+Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.valid.json`, `*.approved.json` y
+`*.rejected.json` debe validar contra su esquema; los `*.invalid-*.json` deben fallar.
+
+---
+
+## Convenciones transversales
+
+- **Errores HTTP:** RFC 9457, `Content-Type: application/problem+json`, con `code`, `correlationId` y `timestamp`.
+  Los consumidores deciden por `code` y `status`, nunca por `title` o `detail`.
+- **Correlación:** `X-Correlation-Id` se propaga y se devuelve en la respuesta. `order-processor` envía el `eventId`
+  del evento entrante como `X-Correlation-Id` y el `orderId` como `X-Order-Id`.
+- **Tolerancia:** los consumidores ignoran campos desconocidos. **Excepción:** un valor de enum desconocido en un
+  campo que afecta el cálculo (`taxCategory`, `taxRegime`, `status`, `segment`) es un error definitivo, no se
+  "adivina".
+- **Montos:** números JSON con 2 decimales; se parsean como decimal (`BigDecimal`), nunca como `double`.
+- **Fechas:** ISO-8601 en UTC.
+
+## Códigos de error y clasificación para el consumidor
+
+| HTTP | `code` | Significado | Cómo lo trata `order-processor` |
+|---|---|---|---|
+| 400 | `INVALID_PARAMETER` | Parámetro inválido | Definitivo → `TECHNICAL_FAILURE` + DLT (indica un bug de integración) |
+| 404 | `PRODUCT_NOT_FOUND` | El producto no existe | Rechazo de negocio → `REJECTED` |
+| 404 | `PRODUCT_NOT_AVAILABLE_IN_MARKET` | Existe pero no se vende en ese mercado | Rechazo de negocio → `REJECTED` |
+| 404 | `CLIENT_NOT_FOUND` | El cliente no existe | Rechazo de negocio → `REJECTED` |
+| 404 | *(otro o sin cuerpo)* | Ruta inexistente, *gateway*, despliegue erróneo | Definitivo → `TECHNICAL_FAILURE` + DLT |
+| 429 | `RATE_LIMITED` | Límite temporal | Reintentable; respeta `Retry-After` (máx. 2 s) |
+| 500 / 502 / 503 | `INTERNAL_ERROR` / — / `SERVICE_UNAVAILABLE` | Fallo transitorio | Reintentable |
+| — | — | Timeout o conexión rechazada | Reintentable |
+| 401 / 403 | — | Autenticación o autorización | Definitivo → `TECHNICAL_FAILURE` + DLT |
+
+Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈600 ms). Al agotarse:
+`TECHNICAL_FAILURE` + DLT `EXTERNAL_TRANSIENT_EXHAUSTED`.
+
+---
+
+## `orders.created.v1`
+
+- **Clave:** `orderId` (obligatorio que coincida con el payload).
+- **Obligatorios:** `eventId`, `eventVersion` (≥ 1), `orderId`, `market`, `currency`, `clientId`, `items` (≥ 1).
+- **Reglas que JSON Schema no expresa** y valida el consumidor: `productId` único dentro de `items`; clave del mensaje = `orderId`.
+- **Semántica de versión:** mismo `eventId` = re-entrega; versión mayor = revisión completa; misma versión con otro
+  `eventId` = violación del contrato (DLT `VERSION_CONFLICT`).
+
+## `orders.processed.v1`
+
+- **Clave:** `orderId`. Solo `APPROVED` y `REJECTED`.
+- **Entrega *at-least-once*:** una republicación lleva el **mismo** `eventId`; los consumidores deduplican por `eventId`.
+- `eventVersion` refleja la versión del pedido de origen, para que los consumidores descarten resultados obsoletos.
+- `totals` es `null` si el pedido se rechazó antes de poder calcularse (p. ej. cliente inexistente).
+
+## `orders.processing.dlt`
+
+Mensajes que `order-processor` no pudo procesar. **Payload:** los bytes originales del mensaje, sin modificar.
+**Clave:** `orderId` si pudo extraerse; si no, la clave original.
+
+| Header | Obligatorio | Contenido |
+|---|---|---|
+| `x-original-topic` | Sí | Tópico de origen |
+| `x-original-partition` | Sí | Partición de origen |
+| `x-original-offset` | Sí | Offset de origen |
+| `x-order-id` | Si se pudo obtener | `orderId` |
+| `x-event-id` | Si se pudo obtener | `eventId` |
+| `x-error-category` | Sí | `VALIDATION_ERROR` \| `VERSION_CONFLICT` \| `EXTERNAL_TRANSIENT_EXHAUSTED` \| `EXTERNAL_DEFINITIVE_ERROR` \| `UNEXPECTED_ERROR` |
+| `x-error-reason` | Sí | Causa resumida (≤ 512 caracteres), sin *stack trace*, secretos ni datos personales |
+| `x-attempts` | Sí | Intentos realizados |
+| `x-failed-at` | Sí | ISO-8601 UTC |
+| `x-component` | Sí | `order-processor` |
+| `x-correlation-id` | Sí | Para cruzar con logs |
+
+Los errores de persistencia y de publicación **no** van a la DLT: bloquean la partición y se reintentan hasta que
+la infraestructura se recupera (ver [ADR-002](../docs/adr/002-persistence-publication-consistency.md)).
+
+---
+
+## Evolución y versionado
+
+| Cambio | ¿Compatible? | Cómo se hace |
+|---|---|---|
+| Agregar campo opcional | Sí | Misma versión |
+| Agregar endpoint | Sí | Misma versión |
+| Agregar valor a un enum que afecta el cálculo | **No** | Coordinar con consumidores antes de emitirlo |
+| Eliminar o renombrar campo, cambiar tipo o semántica | **No** | Nueva versión en paralelo (`/v2/...`, `orders.created.v2`) |
+| Volver obligatorio un campo opcional | **No** (para productores) | Nueva versión |
+
+*Expand and contract*: (1) el productor publica la nueva versión junto a la anterior; (2) los consumidores migran y
+validan en CI; (3) con uso en cero durante el periodo acordado, se retira la versión vieja.
+
+## Validación en CI
+
+1. Lint de OpenAPI y validación de los JSON Schema.
+2. Los ejemplos validan (o fallan, si son `invalid`) contra su esquema.
+3. Detección de cambios incompatibles contra `main` (`oasdiff breaking` para OpenAPI; ejemplos de versiones previas para eventos).
+4. Proveedores: sus tests validan las respuestas reales contra su OpenAPI.
+5. Consumidor: los stubs WireMock de `order-processor` se construyen a partir de estos contratos.

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:b2b-orders:event:orders.processed.v1",
+  "title": "orders.processed.v1",
+  "description": "Result of processing an order (APPROVED or REJECTED only; TECHNICAL_FAILURE goes to orders.processing.dlt). Owner: order-processor. Kafka key = orderId. Delivery is at-least-once: a republication carries the SAME eventId, so consumers must deduplicate by eventId. Monetary values have 2 decimals and must be parsed as decimals.",
+  "type": "object",
+  "required": ["eventId", "eventVersion", "occurredAt", "sourceEventId", "orderId", "clientId", "status", "market", "currency", "totals", "reason"],
+  "properties": {
+    "eventId": { "type": "string", "description": "Id of this output event. Stable across republications." },
+    "eventVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "eventVersion of the source order event, so consumers can discard results of stale revisions."
+    },
+    "occurredAt": { "type": "string", "format": "date-time", "description": "When the order was processed." },
+    "sourceEventId": { "type": "string", "description": "eventId of the orders.created.v1 event that produced this result." },
+    "orderId": { "type": "string" },
+    "clientId": { "type": "string" },
+    "status": { "type": "string", "enum": ["APPROVED", "REJECTED"] },
+    "market": { "type": "string", "enum": ["MX", "CO", "PE"] },
+    "currency": { "type": "string", "enum": ["MXN", "COP", "PEN"] },
+    "totals": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["grossSubtotal", "discount", "netSubtotal", "tax", "grandTotal"],
+          "properties": {
+            "grossSubtotal": { "type": "number", "minimum": 0 },
+            "discount": { "type": "number", "minimum": 0 },
+            "netSubtotal": { "type": "number", "minimum": 0 },
+            "tax": { "type": "number", "minimum": 0 },
+            "grandTotal": { "type": "number", "minimum": 0 }
+          },
+          "additionalProperties": true
+        }
+      ],
+      "description": "Sum of the already-rounded line amounts. Null when the order was rejected before it could be priced."
+    },
+    "reason": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["code"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "CLIENT_NOT_FOUND",
+                "CLIENT_BLOCKED",
+                "CLIENT_MARKET_MISMATCH",
+                "PRODUCT_NOT_FOUND",
+                "PRODUCT_NOT_AVAILABLE_IN_MARKET",
+                "PRODUCT_DISCONTINUED"
+              ]
+            },
+            "detail": { "type": "string" },
+            "productIds": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": true
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "APPROVED" } } },
+      "then": { "properties": { "reason": { "type": "null" }, "totals": { "type": "object" } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "REJECTED" } } },
+      "then": { "properties": { "reason": { "type": "object" } } }
+    }
+  ],
+  "additionalProperties": true
+}

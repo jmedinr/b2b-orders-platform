@@ -1,0 +1,92 @@
+# Shared HTTP error contract (cross-cutting standard owned by the Tech Lead).
+# RFC 9457 "Problem Details for HTTP APIs", served as application/problem+json,
+# extended with a stable machine-readable `code`, `correlationId` and `timestamp`.
+components:
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code, correlationId, timestamp]
+      properties:
+        type:
+          type: string
+          description: URN identifying the problem type.
+          examples: ["urn:b2b-orders:problem:product-not-found"]
+        title:
+          type: string
+          description: Short, human-readable summary. Stable per `type`.
+        status:
+          type: integer
+          description: HTTP status code, repeated for convenience.
+        detail:
+          type: string
+          description: Human-readable explanation for this occurrence. Never contains secrets or PII.
+        instance:
+          type: string
+          description: Request path that produced the problem.
+        code:
+          type: string
+          description: |
+            Stable machine-readable error code. Consumers branch on `code`, never on `title` or `detail`.
+            Business 404s are only recognised when `code` is one of the documented not-found codes.
+          examples: [PRODUCT_NOT_FOUND]
+        correlationId:
+          type: string
+          description: Value of the incoming X-Correlation-Id header, or a generated one.
+        timestamp:
+          type: string
+          format: date-time
+      additionalProperties: true
+  headers:
+    XCorrelationId:
+      description: Correlation identifier echoed back (or generated when absent).
+      schema:
+        type: string
+  parameters:
+    XCorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Propagated correlation identifier. order-processor sends the incoming eventId.
+      schema:
+        type: string
+        maxLength: 128
+    XOrderId:
+      name: X-Order-Id
+      in: header
+      required: false
+      description: Order being processed, for log correlation only. Has no effect on the response.
+      schema:
+        type: string
+        maxLength: 64
+  responses:
+    BadRequest:
+      description: Invalid request parameters. Definitive, never retried.
+      headers:
+        X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TooManyRequests:
+      description: Temporary rate limit. Retryable; honour Retry-After when present.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: integer }
+        X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    InternalError:
+      description: Unexpected server error. Treated as transient and retryable.
+      headers:
+        X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ServiceUnavailable:
+      description: Temporarily unavailable. Retryable.
+      headers:
+        X-Correlation-Id: { $ref: "#/components/headers/XCorrelationId" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
