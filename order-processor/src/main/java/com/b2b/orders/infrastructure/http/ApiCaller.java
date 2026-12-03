@@ -22,6 +22,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import com.b2b.orders.infrastructure.observability.EventLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,8 +62,8 @@ final class ApiCaller implements AutoCloseable {
                 return done.value();
             }
             Outcome.Retry<T> retry = (Outcome.Retry<T>) outcome;
-            LOG.warn("event=EXTERNAL_RETRY target={} attempt={} of {} reason={}", target, attempt,
-                    settings.maxAttempts(), retry.reason());
+            EventLog.warn(LOG, "EXTERNAL_RETRY", "external call failed target={} attempt={} of {} reason={}", target,
+                    attempt, settings.maxAttempts(), retry.reason());
             if (attempt >= settings.maxAttempts()) {
                 throw new ExternalTransientException(target, retry.reason() + ", attempts exhausted", null);
             }

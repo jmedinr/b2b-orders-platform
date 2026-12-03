@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import com.b2b.orders.infrastructure.observability.EventLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,13 +61,14 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         String eventId = processed.order().eventId();
         for (int round = 1; round <= MAX_WRITE_ROUNDS; round++) {
             if (replaceIfNewer(replacement, newerOrRetriedFailure(orderId, version, eventId))) {
+                EventLog.info(LOG, "PERSISTED", "result persisted status={} publication=PENDING", processed.status());
                 return new SaveOutcome.Saved(OrderDocumentMapper.fromDocument(replacement).processed());
             }
             Document current = orders.find(Filters.eq(ID, orderId)).first();
             if (current != null && !retryable(current, version, eventId)) {
                 return classify(current, version, eventId);
             }
-            LOG.info("event=WRITE_RACE operation=save round={}", round);
+            EventLog.info(LOG, "WRITE_RACE", "conditional write lost a race operation=save round={}", round);
         }
         throw contention("save");
     }
@@ -79,16 +81,18 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         String eventId = failed.order().eventId();
         for (int round = 1; round <= MAX_WRITE_ROUNDS; round++) {
             if (replaceIfNewer(replacement, replaceableFailure(orderId, version, eventId))) {
+                EventLog.info(LOG, "PERSISTED", "technical failure persisted");
                 return new FailureSaveOutcome.Saved();
             }
             if (annotateOlderResult(failed)) {
+                EventLog.info(LOG, "PERSISTED", "technical failure annotated on the existing result");
                 return new FailureSaveOutcome.AnnotatedExistingResult();
             }
             Document current = orders.find(Filters.eq(ID, orderId)).first();
             if (current != null && !retryable(current, version, eventId)) {
                 return classifyFailure(current, version, eventId);
             }
-            LOG.info("event=WRITE_RACE operation=saveTechnicalFailure round={}", round);
+            EventLog.info(LOG, "WRITE_RACE", "conditional write lost a race operation=saveTechnicalFailure round={}", round);
         }
         throw contention("saveTechnicalFailure");
     }
@@ -100,7 +104,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         Bson update = Updates.combine(Updates.set(PUBLICATION_STATUS, PublicationState.PUBLISHED.name()),
                 Updates.set(PUBLICATION_PUBLISHED_AT, Date.from(clock.instant())));
         if (orders.updateOne(filter, update).getMatchedCount() == 0) {
-            LOG.info("event=PUBLISHED_MARK_SKIPPED reason=replaced_or_already_published");
+            EventLog.info(LOG, "PUBLISHED_MARK_SKIPPED", "publication already marked or replaced by a newer result");
         }
     }
 

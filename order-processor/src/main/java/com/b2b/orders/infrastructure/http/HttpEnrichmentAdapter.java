@@ -20,6 +20,9 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import com.b2b.orders.infrastructure.observability.EventLog;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
 /**
@@ -28,6 +31,8 @@ import org.slf4j.MDC;
  * the one reported: there are no partial answers (architecture proposal section 5, "Respuesta parcial").
  */
 public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(HttpEnrichmentAdapter.class);
 
     private final ExternalApiProperties settings;
     private final ApiCaller caller;
@@ -80,6 +85,7 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
         }
         Map<String, ProductLookup> ordered = new LinkedHashMap<>();
         order.items().forEach(line -> ordered.put(line.productId(), found.get(line.productId())));
+        EventLog.info(LOG, "ENRICHED", "client and {} products resolved", ordered.size());
         return new Enrichment(client, ordered);
     }
 

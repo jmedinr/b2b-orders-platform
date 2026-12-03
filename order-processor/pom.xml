@@ -37,6 +37,11 @@
     </dependency>
 
     <dependency>
+      <!-- Kafka client and listener container; KafkaAutoConfiguration is excluded, the adapter configures it all. Managed by Boot. -->
+      <groupId>org.springframework.kafka</groupId>
+      <artifactId>spring-kafka</artifactId>
+    </dependency>
+    <dependency>
       <!-- Synchronous driver only: no Spring Data, so the conditional writes stay explicit (ADR-002). Version managed by Boot. -->
       <groupId>org.mongodb</groupId>
       <artifactId>mongodb-driver-sync</artifactId>
@@ -50,6 +55,11 @@
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>kafka</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

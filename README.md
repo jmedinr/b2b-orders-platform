@@ -112,7 +112,7 @@ clients-api ──healthy──────────────────�
 |---|---|---|---|
 | `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
 | `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | `GET /clients/{clientId}` (ver [Probar las APIs](#probar-las-apis)) |
-| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Dominio y caso de uso (Fase 2); adaptadores HTTP (`clients-api`, `products-api`) y MongoDB (Fase 3, en curso); solo expone *healthcheck* |
+| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Dominio y caso de uso (Fase 2); adaptadores HTTP, MongoDB y Kafka (Fase 3, en curso: falta el cableado Spring); solo expone *healthcheck* |
 
 `GET /health` significa *liveness* en los tres: "el proceso funciona", sin comprobar dependencias. La
 *readiness* (dependencias disponibles) se expondrá aparte cuando un servicio las use.
