@@ -323,8 +323,8 @@ Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y 
 ./run.sh e2e           # contra dev (por defecto); ./run.sh e2e staging contra staging
 ```
 
-- Corre como el servicio `qa-e2e` de Compose, bajo `profiles: ["qa"]` (un `docker compose up` normal nunca lo
-  arranca), en la red `apps` del entorno y con el mismo endurecimiento que el resto de contenedores. **No admite
+- `qa-e2e` no es un entorno: es un contenedor ejecutor de pruebas (servicio de Compose bajo `profiles: ["qa"]`; un `docker compose up` normal nunca lo
+  arranca) que corre contra dev o staging, en la red `apps` de ese entorno y con el mismo endurecimiento que el resto de contenedores. **No admite
   production**: QA no se ejecuta ahí.
 - Hoy cubre `products-api`: `GET /products/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
   `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `INVALID_PARAMETER`, cabeceras de seguridad y la simulación de fallos. Los

@@ -239,7 +239,7 @@ services:
           memory: 512m
           pids: 256            # fork-bomb guard
 
-  # QA end-to-end suite (./run.sh e2e). Only under the "qa" profile: `docker compose up` and deployments never
+  # QA end-to-end suite (./run.sh e2e): a test-runner container, NOT an environment; it runs against dev or staging. Only under the "qa" profile: `docker compose up` and deployments never
   # start it (deploy.sh clears COMPOSE_PROFILES and refuses if it is in the model). It is a one-shot test run
   # against the running APIs. pull_policy never: the image is always a local build, never a registry image that
   # happens to share the name.
