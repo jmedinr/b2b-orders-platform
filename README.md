@@ -171,7 +171,7 @@ Se fijan en `docker-compose.yml`. Un valor inválido impide arrancar el servicio
 |---|---|---|---|
 | todos | `PORT` | `8081` · `8082` · `8080` | Puerto HTTP dentro del contenedor |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar (en `clients-api`, segundos enteros) |
-| `products-api`, `clients-api` | `RATE_LIMIT_PER_SECOND` | `200` | Peticiones por segundo por instancia, ráfaga incluida. Al excederlo, `429 RATE_LIMITED`. No está en Compose: se define en el entorno del contenedor |
+| `products-api`, `clients-api` | `RATE_LIMIT_PER_SECOND` | `200` | Peticiones por segundo por instancia, ráfaga incluida. Al excederlo, `429 RATE_LIMITED`. Configurable en Compose (`.env` o entorno del host) |
 | `order-processor` | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` | Brokers |
 | `order-processor` | `KAFKA_GROUP_ID` | `order-processor` | Grupo de consumidores de `orders.created.v1` |
 | `order-processor` | `KAFKA_CONCURRENCY` | `3` | Hilos del listener (1–32); igual al número de particiones |
@@ -183,7 +183,7 @@ Se fijan en `docker-compose.yml`. Un valor inválido impide arrancar el servicio
 | `order-processor` | `HTTP_RETRY_AFTER_CAP` | `2s` | Espera máxima aceptada de `Retry-After` |
 | `order-processor` | `ORDER_HTTP_BUDGET` | `10s` | Presupuesto total de llamadas HTTP por pedido |
 | `order-processor` | `MAX_CONCURRENT_PRODUCT_CALLS` | `8` | Llamadas simultáneas a `products-api` por pedido (1–64) |
-| `order-processor` | `PRODUCT_CACHE_TTL` · `PRODUCT_CACHE_MAX_SIZE` | `60s` · `10000` | Caché de productos. `0s` la desactiva. No está en Compose: se define en el entorno del contenedor |
+| `order-processor` | `PRODUCT_CACHE_TTL` · `PRODUCT_CACHE_MAX_SIZE` | `60s` · `10000` | Caché de productos. `0s` la desactiva. Configurable en Compose (`.env` o entorno del host) |
 
 Otras propiedades de `order-processor` (`order-processor.kafka.*`, `order-processor.mongodb.*`, `order-processor.http.*`)
 tienen valores por defecto en `application.yml`. Se cambian con la variable de entorno equivalente o con una propiedad
