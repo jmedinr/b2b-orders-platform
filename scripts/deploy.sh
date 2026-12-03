@@ -53,6 +53,8 @@ done
 
 # shellcheck source=scripts/lib/fault-gate.sh
 . scripts/lib/fault-gate.sh
+# shellcheck source=scripts/lib/rollback-snapshot.sh
+. scripts/lib/rollback-snapshot.sh
 
 # The QA suite is a Compose profile that deployments must never start, whatever COMPOSE_PROFILES the shell has.
 export COMPOSE_PROFILES=""
@@ -86,7 +88,10 @@ for entry in $SERVICES; do
   docker image rm "$(rollback_tag "$svc")" >/dev/null 2>&1 || true
   container="$(compose ps -a -q "$svc" 2>/dev/null | head -n 1 || true)"
   if [ -n "$container" ]; then
-    docker tag "$(docker inspect -f '{{.Image}}' "$container")" "$(rollback_tag "$svc")"
+    snapshot_service "$container" "$(rollback_tag "$svc")" || {
+      echo "   no rollback image for $svc (previous image no longer exists); rollback disabled" >&2
+      rollback_available=false
+    }
   else
     rollback_available=false
   fi

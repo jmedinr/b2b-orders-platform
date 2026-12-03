@@ -200,7 +200,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
           run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
-          scripts/lib/fault-gate.sh scripts/test-fault-gate.sh scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
+          scripts/lib/fault-gate.sh scripts/lib/rollback-snapshot.sh scripts/test-fault-gate.sh scripts/test-deploy-rollback.sh scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
 
   # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
   # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
@@ -217,6 +217,8 @@ jobs:
           persist-credentials: false
       - name: Fault-injection gate (real containers, true / false / absent)
         run: sh scripts/test-fault-gate.sh
+      - name: Rollback snapshot regression (image record gone, set -e survives)
+        run: sh scripts/test-deploy-rollback.sh
       - name: Staging (build from git archive, deploy, smoke test; deployment does not mark)
         run: ./run.sh staging
       - name: QA end-to-end (staging), marks the version as verified only if it passes
