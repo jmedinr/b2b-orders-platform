@@ -7,6 +7,29 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: ${SHUTDOWN_TIMEOUT:10s}
 
+order-processor:
+  http:
+    clients-base-url: ${CLIENTS_API_URL:http://clients-api:8082}
+    products-base-url: ${PRODUCTS_API_URL:http://products-api:8081}
+    connect-timeout: ${HTTP_CONNECT_TIMEOUT:500ms}
+    read-timeout: ${HTTP_READ_TIMEOUT:1500ms}
+    max-attempts: ${HTTP_MAX_ATTEMPTS:3}
+    retry-after-cap: ${HTTP_RETRY_AFTER_CAP:2s}
+    order-budget: ${ORDER_HTTP_BUDGET:10s}
+    max-concurrent-product-calls: ${MAX_CONCURRENT_PRODUCT_CALLS:8}
+  mongodb:
+    uri: ${MONGODB_URI:mongodb://mongodb:27017/?replicaSet=rs0}
+    database: ${MONGODB_DATABASE:orders}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    group-id: ${KAFKA_GROUP_ID:order-processor}
+    # Also read by @KafkaListener placeholders, so they are defined here and not only as record defaults.
+    created-topic: orders.created.v1
+    processed-topic: orders.processed.v1
+    dlt-topic: orders.processing.dlt
+    listener-auto-startup: true
+    concurrency: ${KAFKA_CONCURRENCY:3}
+
 server:
   port: ${PORT:8080}
   # graceful shutdown is the default since Spring Boot 3.4: in-flight requests drain on SIGTERM

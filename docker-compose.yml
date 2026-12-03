@@ -208,9 +208,16 @@ services:
     environment:
       PORT: 8080
       SHUTDOWN_TIMEOUT: 10s
+      # Infrastructure and internal APIs by their Compose service names (data and apps networks). Timeouts, retries
+      # and limits keep the application.yml defaults of architecture proposal section 5; override them with the
+      # variables listed in README "Configuración". The MongoDB URI has no credentials locally (README "Limitaciones").
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0
+      CLIENTS_API_URL: http://clients-api:8082
+      PRODUCTS_API_URL: http://products-api:8081
     ports:
       - "127.0.0.1:${ORDER_PROCESSOR_HOST_PORT:-28080}:8080"
-    # Skeleton: it does not use these yet, but the deployment order is already the final one.
+    # The service needs all four at start-up (topics, replica set primary, both APIs).
     depends_on:
       kafka-init:
         condition: service_completed_successfully
