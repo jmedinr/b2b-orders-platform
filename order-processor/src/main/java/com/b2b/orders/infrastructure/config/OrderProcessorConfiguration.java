@@ -1,6 +1,7 @@
 package com.b2b.orders.infrastructure.config;
 
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
+import com.b2b.orders.application.port.out.DecisionObserver;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.OrderRepositoryPort;
@@ -18,6 +19,8 @@ import com.b2b.orders.infrastructure.http.HttpEnrichmentAdapter;
 import com.b2b.orders.infrastructure.kafka.KafkaInfrastructure;
 import com.b2b.orders.infrastructure.kafka.OrderCreatedListener;
 import com.b2b.orders.infrastructure.kafka.OrderKafkaProperties;
+import com.b2b.orders.infrastructure.observability.DecisionLogger;
+import com.b2b.orders.infrastructure.observability.PublicationPendingMetrics;
 import com.b2b.orders.infrastructure.persistence.MongoClientFactory;
 import com.b2b.orders.infrastructure.persistence.MongoOrderRepository;
 import com.b2b.orders.infrastructure.persistence.MongoProperties;
@@ -55,11 +58,16 @@ public class OrderProcessorConfiguration {
     }
 
     @Bean
+    DecisionObserver decisionObserver() {
+        return new DecisionLogger();
+    }
+
+    @Bean
     ProcessOrderUseCase processOrderUseCase(OrderEnrichmentPort enrichment, OrderRepositoryPort repository,
-            ResultPublisherPort publisher, IdGeneratorPort ids, Clock clock) {
+            ResultPublisherPort publisher, IdGeneratorPort ids, DecisionObserver observer, Clock clock) {
         return new ProcessOrderService(new OrderValidator(), new ReceivedEventClassifier(), new EligibilityPolicy(),
                 new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), enrichment, repository,
-                publisher, ids, clock);
+                publisher, ids, observer, clock);
     }
 
     @Bean(destroyMethod = "close")
@@ -86,6 +94,11 @@ public class OrderProcessorConfiguration {
     @Bean
     OrderRepositoryPort orderRepository(MongoCollection<Document> orders, Clock clock) {
         return new MongoOrderRepository(orders, clock);
+    }
+
+    @Bean
+    PublicationPendingMetrics publicationPendingMetrics(OrderRepositoryPort repository, Clock clock) {
+        return new PublicationPendingMetrics(repository, clock);
     }
 
     @Bean

@@ -41,6 +41,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,9 +55,14 @@ class ProcessOrderServiceTest {
     private final InMemoryOrderRepository repository = new InMemoryOrderRepository();
     private final RecordingResultPublisher publisher = new RecordingResultPublisher();
     private final AtomicInteger outputIds = new AtomicInteger();
+    private record Observation(OrderStatus status, boolean persisted, int published) {}
+
+    private final List<Observation> observations = new ArrayList<>();
     private final ProcessOrderService service = new ProcessOrderService(new OrderValidator(), new ReceivedEventClassifier(), new EligibilityPolicy(),
             new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), directories,
             repository, publisher, () -> "OUT-" + outputIds.incrementAndGet(),
+            decided -> observations.add(new Observation(decided.status(), repository.find(ORDER_ID).isPresent(),
+                    publisher.published().size())),
             Clock.fixed(Instant.parse("2026-09-18T15:42:10Z"), ZoneOffset.UTC));
 
     private static OrderDraft draft(String eventId, long version) {
@@ -93,6 +99,24 @@ class ProcessOrderServiceTest {
         assertThat(stored.receivedAt()).isEqualTo(Instant.parse("2026-09-18T15:42:10Z"));
         assertThat(publisher.published()).containsExactly(stored);
         assertThat(repository.publication(ORDER_ID)).isEqualTo(PublicationState.PUBLISHED);
+    }
+
+    @Test
+    void should_report_the_decision_before_persisting_and_publishing_it() {
+        seedActiveCatalog();
+
+        service.process(draft("E1", 1));
+
+        assertThat(observations).containsExactly(new Observation(OrderStatus.APPROVED, false, 0));
+    }
+
+    @Test
+    void should_report_a_technical_failure_before_persisting_it() {
+        directories.client(() -> { throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "down", null); });
+
+        service.process(draft("E1", 1));
+
+        assertThat(observations).containsExactly(new Observation(OrderStatus.TECHNICAL_FAILURE, false, 0));
     }
 
     @Test

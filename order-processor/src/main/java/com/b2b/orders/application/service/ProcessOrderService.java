@@ -2,6 +2,7 @@ package com.b2b.orders.application.service;
 
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
+import com.b2b.orders.application.port.out.DecisionObserver;
 import com.b2b.orders.application.port.out.Enrichment;
 import com.b2b.orders.application.port.out.FailureSaveOutcome;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
@@ -45,11 +46,13 @@ public class ProcessOrderService implements ProcessOrderUseCase {
     private final OrderRepositoryPort repository;
     private final ResultPublisherPort publisher;
     private final IdGeneratorPort ids;
+    private final DecisionObserver observer;
     private final Clock clock;
 
     public ProcessOrderService(OrderValidator validator, ReceivedEventClassifier classifier,
             EligibilityPolicy eligibility, OrderPricer pricer, OrderEnrichmentPort enrichment,
-            OrderRepositoryPort repository, ResultPublisherPort publisher, IdGeneratorPort ids, Clock clock) {
+            OrderRepositoryPort repository, ResultPublisherPort publisher, IdGeneratorPort ids,
+            DecisionObserver observer, Clock clock) {
         this.validator = validator;
         this.classifier = classifier;
         this.eligibility = eligibility;
@@ -58,6 +61,7 @@ public class ProcessOrderService implements ProcessOrderUseCase {
         this.repository = repository;
         this.publisher = publisher;
         this.ids = ids;
+        this.observer = observer;
         this.clock = clock;
     }
 
@@ -80,6 +84,7 @@ public class ProcessOrderService implements ProcessOrderUseCase {
 
     private ProcessingOutcome processNew(Order order, Instant receivedAt) {
         ProcessedOrder processed = evaluate(order, receivedAt);
+        observer.decided(processed);
         if (processed.decision() instanceof Decision.TechnicalFailure failure) {
             return persistFailure(processed, failure);
         }
