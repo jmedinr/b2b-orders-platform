@@ -28,6 +28,5 @@ class ArchitectureTest {
             .resideInAPackage(APPLICATION)
             .should()
             .onlyDependOnClassesThat()
-            .resideInAnyPackage("java..", DOMAIN, APPLICATION)
-            .allowEmptyShould(true);
+            .resideInAnyPackage("java..", DOMAIN, APPLICATION);
 }

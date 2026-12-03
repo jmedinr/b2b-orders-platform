@@ -1,0 +1,221 @@
+package com.b2b.orders.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.b2b.orders.application.port.in.ProcessingOutcome;
+import com.b2b.orders.application.service.ProcessOrderService;
+import com.b2b.orders.application.support.InMemoryOrderRepository;
+import com.b2b.orders.application.support.RecordingResultPublisher;
+import com.b2b.orders.application.support.StubDirectories;
+import com.b2b.orders.domain.eligibility.EligibilityPolicy;
+import com.b2b.orders.domain.failure.ExternalDefinitiveException;
+import com.b2b.orders.domain.failure.ExternalTarget;
+import com.b2b.orders.domain.failure.ExternalTransientException;
+import com.b2b.orders.domain.model.Client;
+import com.b2b.orders.domain.model.ClientStatus;
+import com.b2b.orders.domain.model.Decision;
+import com.b2b.orders.domain.model.Market;
+import com.b2b.orders.domain.model.OrderStatus;
+import com.b2b.orders.domain.model.OrderTotals;
+import com.b2b.orders.domain.model.ProcessedOrder;
+import com.b2b.orders.domain.model.Product;
+import com.b2b.orders.domain.model.ProductLookup;
+import com.b2b.orders.domain.model.ProductStatus;
+import com.b2b.orders.domain.model.ReasonCode;
+import com.b2b.orders.domain.model.Segment;
+import com.b2b.orders.domain.model.TaxCategory;
+import com.b2b.orders.domain.model.TaxRegime;
+import com.b2b.orders.domain.pricing.DiscountPolicy;
+import com.b2b.orders.domain.pricing.LinePricer;
+import com.b2b.orders.domain.pricing.OrderPricer;
+import com.b2b.orders.domain.pricing.TaxPolicy;
+import com.b2b.orders.domain.validation.InvalidOrderException;
+import com.b2b.orders.domain.validation.ItemDraft;
+import com.b2b.orders.domain.validation.OrderDraft;
+import com.b2b.orders.domain.validation.OrderValidator;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+class ProcessOrderServiceTest {
+
+    private static final String ORDER_ID = "ORD-MX-000147";
+
+    private final StubDirectories directories = new StubDirectories();
+    private final InMemoryOrderRepository repository = new InMemoryOrderRepository();
+    private final RecordingResultPublisher publisher = new RecordingResultPublisher();
+    private final AtomicInteger outputIds = new AtomicInteger();
+    private final ProcessOrderService service = new ProcessOrderService(new OrderValidator(), new EligibilityPolicy(),
+            new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), directories, directories,
+            repository, publisher, () -> "OUT-" + outputIds.incrementAndGet(),
+            Clock.fixed(Instant.parse("2026-09-18T15:42:10Z"), ZoneOffset.UTC));
+
+    private static OrderDraft draft(String eventId, long version) {
+        return new OrderDraft(eventId, version, ORDER_ID, "MX", "MXN", "CLI-99821", "C1",
+                List.of(new ItemDraft("PRD-001", new BigDecimal("24"), new BigDecimal("35.5")),
+                        new ItemDraft("PRD-008", new BigDecimal("12"), new BigDecimal("82.0"))));
+    }
+
+    private static Client client(ClientStatus status) {
+        return new Client("CLI-99821", status, Segment.WHOLESALE, TaxRegime.GENERAL, Market.MX);
+    }
+
+    private static ProductLookup product(String id, ProductStatus status) {
+        return new ProductLookup.Found(new Product(id, "SKU-" + id, status, TaxCategory.STANDARD));
+    }
+
+    private void seedActiveCatalog() {
+        directories.client("CLI-99821", () -> Optional.of(client(ClientStatus.ACTIVE)))
+                .product("PRD-001", () -> product("PRD-001", ProductStatus.ACTIVE))
+                .product("PRD-008", () -> product("PRD-008", ProductStatus.ACTIVE));
+    }
+
+    @Test
+    void should_approve_persist_and_publish_an_eligible_order() {
+        seedActiveCatalog();
+
+        ProcessingOutcome outcome = service.process(draft("E1", 1));
+
+        assertThat(outcome).isEqualTo(ProcessingOutcome.APPROVED);
+        ProcessedOrder stored = repository.find(ORDER_ID).orElseThrow();
+        assertThat(((Decision.Approved) stored.decision()).pricing().totals()).isEqualTo(new OrderTotals(
+                new BigDecimal("1836.00"), new BigDecimal("25.56"), new BigDecimal("1810.44"),
+                new BigDecimal("289.67"), new BigDecimal("2100.11")));
+        assertThat(stored.receivedAt()).isEqualTo(Instant.parse("2026-09-18T15:42:10Z"));
+        assertThat(publisher.published()).containsExactly(stored);
+        assertThat(repository.isPublished(ORDER_ID)).isTrue();
+    }
+
+    @Test
+    void should_reject_without_calling_the_product_catalog_when_the_client_is_blocked() {
+        directories.client("CLI-99821", () -> Optional.of(client(ClientStatus.BLOCKED)));
+
+        ProcessingOutcome outcome = service.process(draft("E1", 1));
+
+        assertThat(outcome).isEqualTo(ProcessingOutcome.REJECTED);
+        assertThat(directories.productCalls()).isZero();
+        Decision.Rejected rejected = (Decision.Rejected) repository.find(ORDER_ID).orElseThrow().decision();
+        assertThat(rejected.reason().code()).isEqualTo(ReasonCode.CLIENT_BLOCKED);
+        assertThat(publisher.published()).hasSize(1);
+    }
+
+    @Test
+    void should_reject_with_the_failing_product_ids_when_a_product_is_discontinued() {
+        seedActiveCatalog();
+        directories.product("PRD-008", () -> product("PRD-008", ProductStatus.DISCONTINUED));
+
+        ProcessingOutcome outcome = service.process(draft("E1", 1));
+
+        assertThat(outcome).isEqualTo(ProcessingOutcome.REJECTED);
+        Decision.Rejected rejected = (Decision.Rejected) repository.find(ORDER_ID).orElseThrow().decision();
+        assertThat(rejected.reason().code()).isEqualTo(ReasonCode.PRODUCT_DISCONTINUED);
+        assertThat(rejected.reason().productIds()).containsExactly("PRD-008");
+    }
+
+    @Test
+    void should_reject_when_the_client_does_not_exist() {
+        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.REJECTED);
+        assertThat(repository.find(ORDER_ID).orElseThrow().client()).isEmpty();
+    }
+
+    @Test
+    void should_not_call_any_port_when_the_event_is_invalid() {
+        OrderDraft invalid = new OrderDraft("E1", 1L, ORDER_ID, "XX", "MXN", "CLI-99821", null, List.of());
+
+        assertThatThrownBy(() -> service.process(invalid)).isInstanceOf(InvalidOrderException.class);
+
+        assertThat(directories.clientCalls()).isZero();
+        assertThat(repository.size()).isZero();
+        assertThat(publisher.published()).isEmpty();
+    }
+
+    @Test
+    void should_persist_and_publish_nothing_when_the_clients_api_keeps_failing_transiently() {
+        directories.client("CLI-99821", () -> {
+            throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "503", null);
+        });
+
+        assertThatThrownBy(() -> service.process(draft("E1", 1))).isInstanceOf(ExternalTransientException.class);
+
+        assertThat(repository.size()).isZero();
+        assertThat(publisher.published()).isEmpty();
+    }
+
+    @Test
+    void should_never_approve_partially_when_one_product_fails_definitively() {
+        seedActiveCatalog();
+        directories.product("PRD-008", () -> {
+            throw new ExternalDefinitiveException(ExternalTarget.PRODUCTS_API, "unreadable body", null);
+        });
+
+        assertThatThrownBy(() -> service.process(draft("E1", 1))).isInstanceOf(ExternalDefinitiveException.class);
+
+        assertThat(repository.size()).isZero();
+        assertThat(publisher.published()).isEmpty();
+    }
+
+    @Test
+    void should_not_publish_again_when_the_same_event_is_redelivered_after_publication() {
+        seedActiveCatalog();
+        service.process(draft("E1", 1));
+
+        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
+
+        assertThat(publisher.published()).hasSize(1);
+    }
+
+    @Test
+    void should_republish_the_same_output_event_when_a_redelivery_finds_the_result_pending() {
+        seedActiveCatalog();
+        publisher.failNextPublications(true);
+        assertThatThrownBy(() -> service.process(draft("E1", 1))).isInstanceOf(IllegalStateException.class);
+        assertThat(repository.isPublished(ORDER_ID)).isFalse();
+        publisher.failNextPublications(false);
+
+        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
+
+        assertThat(publisher.published()).hasSize(1);
+        assertThat(publisher.published().get(0).resultEventId()).isEqualTo("OUT-1");
+        assertThat(repository.isPublished(ORDER_ID)).isTrue();
+    }
+
+    @Test
+    void should_discard_a_lower_version_after_a_higher_one() {
+        seedActiveCatalog();
+        service.process(draft("E2", 2));
+
+        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.STALE);
+
+        assertThat(repository.find(ORDER_ID).orElseThrow().order().eventVersion()).isEqualTo(2);
+        assertThat(publisher.published()).hasSize(1);
+    }
+
+    @Test
+    void should_flag_a_version_conflict_when_another_event_reuses_order_and_version() {
+        seedActiveCatalog();
+        service.process(draft("E1", 1));
+
+        assertThat(service.process(draft("OTHER", 1))).isEqualTo(ProcessingOutcome.VERSION_CONFLICT);
+
+        assertThat(repository.find(ORDER_ID).orElseThrow().order().eventId()).isEqualTo("E1");
+        assertThat(publisher.published()).hasSize(1);
+    }
+
+    @Test
+    void should_replace_the_result_and_publish_again_when_a_higher_version_arrives() {
+        seedActiveCatalog();
+        service.process(draft("E1", 1));
+
+        assertThat(service.process(draft("E2", 2))).isEqualTo(ProcessingOutcome.APPROVED);
+
+        assertThat(repository.find(ORDER_ID).orElseThrow().order().eventVersion()).isEqualTo(2);
+        assertThat(publisher.published()).extracting(ProcessedOrder::status)
+                .containsExactly(OrderStatus.APPROVED, OrderStatus.APPROVED);
+    }
+}
