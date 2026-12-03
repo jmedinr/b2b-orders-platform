@@ -17,9 +17,7 @@ import java.util.function.Supplier;
  */
 public final class CaffeineProductCache implements ProductCache {
 
-    private record Key(String productId, Market market) {}
-
-    private final Cache<Key, ProductLookup> cache;
+    private final Cache<ProductCacheKey, ProductLookup> cache;
     private final LongAdder hits = new LongAdder();
     private final LongAdder misses = new LongAdder();
 
@@ -33,7 +31,7 @@ public final class CaffeineProductCache implements ProductCache {
 
     @Override
     public ProductLookup get(String productId, Market market, Supplier<ProductLookup> loader) {
-        Key key = new Key(productId, market);
+        ProductCacheKey key = new ProductCacheKey(productId, market);
         ProductLookup cached = cache.getIfPresent(key);
         if (cached != null) {
             hits.increment();

@@ -7,6 +7,7 @@ import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.validation.InvalidOrderException;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import com.b2b.orders.infrastructure.observability.MdcKeys;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -25,7 +26,6 @@ import org.springframework.kafka.annotation.KafkaListener;
  */
 public class OrderCreatedListener {
 
-    public static final String CONTAINER_FACTORY = "orderCreatedContainerFactory";
     private static final Logger LOG = LoggerFactory.getLogger(OrderCreatedListener.class);
 
     private final ProcessOrderUseCase useCase;
@@ -44,7 +44,7 @@ public class OrderCreatedListener {
     }
 
     @KafkaListener(id = "order-created", idIsGroup = false, topics = "${order-processor.kafka.created-topic}",
-            containerFactory = CONTAINER_FACTORY, autoStartup = "${order-processor.kafka.listener-auto-startup}")
+            containerFactory = KafkaConstants.CONTAINER_FACTORY, autoStartup = "${order-processor.kafka.listener-auto-startup}")
     public void onMessage(ConsumerRecord<byte[], byte[]> record) {
         String correlationId = ids.newEventId();
         MDC.put(MdcKeys.TOPIC, record.topic());
@@ -98,12 +98,12 @@ public class OrderCreatedListener {
 
     /** Logged once the identifiers are known, so the line already carries orderId and eventId in the MDC. */
     private static void received() {
-        EventLog.info(LOG, "RECEIVED", "order event received");
+        EventLog.info(LOG, LogEvents.RECEIVED, "order event received");
     }
 
     private boolean keyIsAcceptable(ConsumerRecord<byte[], byte[]> record, OrderDraft draft) {
         if (record.key() == null) {
-            EventLog.warn(LOG, "NULL_KEY", "message without key accepted; the producer should key by orderId");
+            EventLog.warn(LOG, LogEvents.NULL_KEY, "message without key accepted; the producer should key by orderId");
             return true;
         }
         return new String(record.key(), StandardCharsets.UTF_8).equals(draft.orderId());
@@ -114,10 +114,10 @@ public class OrderCreatedListener {
         switch (outcome) {
             case ProcessingOutcome.Approved approved -> { }
             case ProcessingOutcome.Rejected rejected -> { }
-            case ProcessingOutcome.Duplicate duplicate -> EventLog.info(LOG, "DUPLICATE", "same event already processed");
-            case ProcessingOutcome.Stale stale -> EventLog.info(LOG, "STALE", "a newer version is already stored");
+            case ProcessingOutcome.Duplicate duplicate -> EventLog.info(LOG, LogEvents.DUPLICATE, "same event already processed");
+            case ProcessingOutcome.Stale stale -> EventLog.info(LOG, LogEvents.STALE, "a newer version is already stored");
             case ProcessingOutcome.VersionConflict conflict -> {
-                EventLog.warn(LOG, "VERSION_CONFLICT", "same orderId and eventVersion with another eventId");
+                EventLog.warn(LOG, LogEvents.VERSION_CONFLICT, "same orderId and eventVersion with another eventId");
                 send(record, DltCategory.VERSION_CONFLICT, "SAME_VERSION_DIFFERENT_EVENT_ID", orderId, eventId,
                         correlationId);
             }
@@ -129,13 +129,13 @@ public class OrderCreatedListener {
 
     private void invalid(ConsumerRecord<byte[], byte[]> record, String reason, Optional<String> orderId,
             Optional<String> eventId, String correlationId) {
-        EventLog.warn(LOG, "INVALID", "message breaks the input contract reason={}", reason);
+        EventLog.warn(LOG, LogEvents.INVALID, "message breaks the input contract reason={}", reason);
         send(record, DltCategory.VALIDATION_ERROR, reason, orderId, eventId, correlationId);
     }
 
     private void send(ConsumerRecord<byte[], byte[]> record, DltCategory category, String reason,
             Optional<String> orderId, Optional<String> eventId, String correlationId) {
-        deadLetters.send(record, new DeadLetterPublisher.Failure(category, reason, DeliveryAttempt.of(record), orderId,
+        deadLetters.send(record, new DeadLetterFailure(category, reason, DeliveryAttempt.of(record), orderId,
                 eventId, correlationId));
     }
 

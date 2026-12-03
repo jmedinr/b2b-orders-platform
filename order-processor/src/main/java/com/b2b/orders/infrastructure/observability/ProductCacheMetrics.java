@@ -2,25 +2,27 @@ package com.b2b.orders.infrastructure.observability;
 
 import static com.b2b.orders.infrastructure.observability.MetricNames.*;
 
-import com.b2b.orders.infrastructure.http.ProductCache;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
+import java.util.function.LongSupplier;
 
-/** Hit and miss counters of the product cache, read from the cache itself so any implementation reports the same way. */
+/** Hit and miss counters of a cache, read from suppliers so any cache implementation reports the same way. */
 public final class ProductCacheMetrics implements MeterBinder {
 
-    private final ProductCache cache;
+    private final LongSupplier hits;
+    private final LongSupplier misses;
 
-    public ProductCacheMetrics(ProductCache cache) {
-        this.cache = cache;
+    public ProductCacheMetrics(LongSupplier hits, LongSupplier misses) {
+        this.hits = hits;
+        this.misses = misses;
     }
 
     @Override
     public void bindTo(MeterRegistry registry) {
-        FunctionCounter.builder(PRODUCT_CACHE_REQUESTS, cache, ProductCache::hits).tag(TAG_RESULT, RESULT_HIT)
+        FunctionCounter.builder(PRODUCT_CACHE_REQUESTS, hits, LongSupplier::getAsLong).tag(TAG_RESULT, RESULT_HIT)
                 .register(registry);
-        FunctionCounter.builder(PRODUCT_CACHE_REQUESTS, cache, ProductCache::misses).tag(TAG_RESULT, RESULT_MISS)
+        FunctionCounter.builder(PRODUCT_CACHE_REQUESTS, misses, LongSupplier::getAsLong).tag(TAG_RESULT, RESULT_MISS)
                 .register(registry);
     }
 }

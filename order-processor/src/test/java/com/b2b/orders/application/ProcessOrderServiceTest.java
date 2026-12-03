@@ -119,6 +119,20 @@ class ProcessOrderServiceTest {
     }
 
     @Test
+    void should_produce_one_business_effect_and_no_extra_api_calls_when_the_same_event_is_replayed() {
+        seedActiveCatalog();
+
+        for (int replay = 0; replay < 10; replay++) {
+            process(draft("E1", 1));
+        }
+
+        assertThat(directories.calls()).isEqualTo(1);
+        assertThat(publisher.published()).hasSize(1);
+        assertThat(repository.size()).isEqualTo(1);
+        assertThat(metrics.outcomes()).hasSize(10).containsOnlyOnce(ProcessingOutcome.APPROVED);
+    }
+
+    @Test
     void should_store_the_trace_of_the_message_that_was_handled() {
         seedActiveCatalog();
 

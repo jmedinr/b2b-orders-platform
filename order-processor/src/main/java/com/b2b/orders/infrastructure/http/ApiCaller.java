@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.NestedExceptionUtils;
@@ -39,7 +40,6 @@ import org.springframework.web.client.RestClient;
 final class ApiCaller implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ApiCaller.class);
-    private static final double JITTER_RATIO = 0.25;
 
     private final ExternalApiProperties settings;
     private final ExecutorService clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -59,19 +59,16 @@ final class ApiCaller implements AutoCloseable {
         this.rest = RestClient.builder().requestFactory(factory).defaultHeader("Accept", MEDIA_JSON).build();
     }
 
-    /** Correlation headers of one order; the values come from the validated event, never from the wire. */
-    record Trace(String correlationId, String orderId) {}
-
-    <T> T call(ExternalTarget target, URI uri, Trace trace, Semaphore permits, Deadline deadline,
+    <T> T call(ExternalTarget target, URI uri, CallTrace trace, Semaphore permits, Deadline deadline,
             ResponseMapper<T> mapper) {
         for (int attempt = 1; ; attempt++) {
             int current = attempt;
-            Outcome<T> outcome = attempt(target, uri, trace, permits, deadline, mapper);
+            Outcome<T> outcome = attempt(target, uri, trace, permits, deadline, mapper, attempt);
             if (outcome instanceof Outcome.Done<T> done) {
                 return done.value();
             }
             Outcome.Retry<T> retry = (Outcome.Retry<T>) outcome;
-            EventLog.warn(LOG, "EXTERNAL_RETRY", "external call failed target={} attempt={} of {} reason={}", target,
+            EventLog.warn(LOG, LogEvents.EXTERNAL_RETRY, "external call failed target={} attempt={} of {} reason={}", target,
                     attempt, settings.maxAttempts(), retry.reason());
             if (attempt >= settings.maxAttempts()) {
                 throw new ExternalTransientException(target, retry.reason() + ", attempts exhausted", null);
@@ -80,15 +77,18 @@ final class ApiCaller implements AutoCloseable {
         }
     }
 
-    private <T> Outcome<T> attempt(ExternalTarget target, URI uri, Trace trace, Semaphore permits,
-            Deadline deadline, ResponseMapper<T> mapper) {
+    private <T> Outcome<T> attempt(ExternalTarget target, URI uri, CallTrace trace, Semaphore permits,
+            Deadline deadline, ResponseMapper<T> mapper, int attemptNumber) {
         acquire(target, permits, deadline);
         try {
             Duration remaining = deadline.remaining();
             if (remaining.isZero()) {
                 throw budgetExhausted(target);
             }
+            long startedAt = System.nanoTime();
             ApiResponse response = send(target, uri, trace, deadline);
+            EventLog.info(LOG, LogEvents.EXTERNAL_CALL, "external call target={} attempt={} status={} durationMs={}", target,
+                    attemptNumber, response.status(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
             return mapper.map(response);
         } catch (TransportFailure failure) {
             return new Outcome.Retry<>(failure.getMessage(), Optional.empty());
@@ -98,7 +98,7 @@ final class ApiCaller implements AutoCloseable {
     }
 
     /** The whole exchange, body included, is bounded: a server that stalls after the headers is cut as well. */
-    private ApiResponse send(ExternalTarget target, URI uri, Trace trace, Deadline deadline) throws TransportFailure {
+    private ApiResponse send(ExternalTarget target, URI uri, CallTrace trace, Deadline deadline) throws TransportFailure {
         Future<ApiResponse> pending = clientExecutor.submit(() -> exchange(uri, trace));
         Duration limit = min(settings.readTimeout().plus(settings.connectTimeout()), deadline.remaining());
         try {
@@ -118,7 +118,7 @@ final class ApiCaller implements AutoCloseable {
         }
     }
 
-    private ApiResponse exchange(URI uri, Trace trace) {
+    private ApiResponse exchange(URI uri, CallTrace trace) {
         return rest.get().uri(uri)
                 .header(HEADER_CORRELATION_ID, trace.correlationId())
                 .header(HEADER_ORDER_ID, trace.orderId())
@@ -170,7 +170,7 @@ final class ApiCaller implements AutoCloseable {
 
     private Duration backoff(int attempt) {
         double nominal = settings.backoffBase().toMillis() * Math.pow(settings.backoffMultiplier(), attempt - 1);
-        double jitter = 1 + JITTER_RATIO * (2 * ThreadLocalRandom.current().nextDouble() - 1);
+        double jitter = 1 + HttpClientConstants.JITTER_RATIO * (2 * ThreadLocalRandom.current().nextDouble() - 1);
         return Duration.ofMillis(Math.round(nominal * jitter));
     }
 
@@ -186,12 +186,5 @@ final class ApiCaller implements AutoCloseable {
     public void close() {
         http.close();
         clientExecutor.close();
-    }
-
-    /** A failure of this attempt only (timeout, connection refused, reset): retried while attempts remain. */
-    private static final class TransportFailure extends Exception {
-        TransportFailure(String message) {
-            super(message, null, false, false);
-        }
     }
 }

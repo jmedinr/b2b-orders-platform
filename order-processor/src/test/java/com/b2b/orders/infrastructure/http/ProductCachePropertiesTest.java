@@ -21,4 +21,9 @@ class ProductCachePropertiesTest {
         assertThatThrownBy(() -> new ProductCacheProperties(Duration.ofSeconds(1), 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void should_reject_a_missing_ttl() {
+        assertThatThrownBy(() -> new ProductCacheProperties(null, 10)).isInstanceOf(IllegalArgumentException.class);
+    }
 }

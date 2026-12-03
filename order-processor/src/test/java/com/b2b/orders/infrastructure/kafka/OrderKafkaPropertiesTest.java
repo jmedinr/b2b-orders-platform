@@ -1,5 +1,7 @@
 package com.b2b.orders.infrastructure.kafka;
 
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -46,5 +48,21 @@ class OrderKafkaPropertiesTest {
         assertThatThrownBy(() -> new Binder(new MapConfigurationPropertySource(Map.of()))
                 .bind("order-processor.kafka", OrderKafkaProperties.class).get())
                 .isInstanceOf(java.util.NoSuchElementException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"group-id,bad name", "created-topic,''", "processed-topic,a/b", "dlt-topic,x y", "max-poll-records,0",
+        "max-poll-records,501", "max-message-bytes,100", "max-payload-bytes,100", "max-payload-bytes,2000000",
+        "unexpected-attempts,0", "unexpected-attempts,11", "concurrency,33", "request-timeout,0s",
+        "unexpected-backoff,-1s"})
+    void should_reject_each_invalid_setting(String key, String value) {
+        assertThatThrownBy(() -> bind(Map.of("order-processor.kafka." + key, value)))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void should_require_a_non_blank_bootstrap_address() {
+        assertThatThrownBy(() -> bind(Map.of("order-processor.kafka.bootstrap-servers", " ")))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 }

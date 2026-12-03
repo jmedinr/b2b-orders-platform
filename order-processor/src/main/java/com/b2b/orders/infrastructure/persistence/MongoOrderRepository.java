@@ -32,6 +32,7 @@ import java.util.function.Supplier;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,10 +45,6 @@ import org.slf4j.LoggerFactory;
 public class MongoOrderRepository implements OrderRepositoryPort {
 
     private static final Logger LOG = LoggerFactory.getLogger(MongoOrderRepository.class);
-    private static final int MAX_WRITE_ROUNDS = 3;
-    private static final long PENDING_COUNT_TIMEOUT_MS = 2_000;
-    private static final String TF = OrderStatus.TECHNICAL_FAILURE.name();
-    private static final List<String> TERMINAL = List.of(OrderStatus.APPROVED.name(), OrderStatus.REJECTED.name());
 
     private final MongoCollection<Document> orders;
     private final Clock clock;
@@ -107,14 +104,14 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         String eventId = processed.order().eventId();
         for (int round = 1; round <= MAX_WRITE_ROUNDS; round++) {
             if (replaceIfNewer(replacement, newerOrRetriedFailure(orderId, version, eventId))) {
-                EventLog.info(LOG, "PERSISTED", "result persisted status={} publication=PENDING", processed.status());
+                EventLog.info(LOG, LogEvents.PERSISTED, "result persisted status={} publication=PENDING", processed.status());
                 return new SaveOutcome.Saved(OrderDocumentMapper.fromDocument(replacement).processed());
             }
             Document current = orders.find(Filters.eq(ID, orderId)).first();
             if (current != null && !retryable(current, version, eventId)) {
                 return classify(current, version, eventId);
             }
-            EventLog.info(LOG, "WRITE_RACE", "conditional write lost a race operation=save round={}", round);
+            EventLog.info(LOG, LogEvents.WRITE_RACE, "conditional write lost a race operation=save round={}", round);
         }
         throw contention("save");
     }
@@ -126,18 +123,18 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         String eventId = failed.order().eventId();
         for (int round = 1; round <= MAX_WRITE_ROUNDS; round++) {
             if (replaceIfNewer(replacement, replaceableFailure(orderId, version, eventId))) {
-                EventLog.info(LOG, "PERSISTED", "technical failure persisted");
+                EventLog.info(LOG, LogEvents.PERSISTED, "technical failure persisted");
                 return new FailureSaveOutcome.Saved();
             }
             if (annotateOlderResult(failed)) {
-                EventLog.info(LOG, "PERSISTED", "technical failure annotated on the existing result");
+                EventLog.info(LOG, LogEvents.PERSISTED, "technical failure annotated on the existing result");
                 return new FailureSaveOutcome.AnnotatedExistingResult();
             }
             Document current = orders.find(Filters.eq(ID, orderId)).first();
             if (current != null && !retryable(current, version, eventId)) {
                 return classifyFailure(current, version, eventId);
             }
-            EventLog.info(LOG, "WRITE_RACE", "conditional write lost a race operation=saveTechnicalFailure round={}", round);
+            EventLog.info(LOG, LogEvents.WRITE_RACE, "conditional write lost a race operation=saveTechnicalFailure round={}", round);
         }
         throw contention("saveTechnicalFailure");
     }
@@ -148,7 +145,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         Bson update = Updates.combine(Updates.set(PUBLICATION_STATUS, PublicationState.PUBLISHED.name()),
                 Updates.set(PUBLICATION_PUBLISHED_AT, Date.from(clock.instant())));
         if (orders.updateOne(filter, update).getMatchedCount() == 0) {
-            EventLog.info(LOG, "PUBLISHED_MARK_SKIPPED", "publication already marked or replaced by a newer result");
+            EventLog.info(LOG, LogEvents.PUBLISHED_MARK_SKIPPED, "publication already marked or replaced by a newer result");
         }
     }
 
@@ -163,15 +160,15 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         return Filters.and(Filters.eq(ID, orderId), Filters.or(
                 Filters.lt(EVENT_VERSION, version),
                 Filters.and(Filters.eq(EVENT_VERSION, version), Filters.eq(EVENT_ID, eventId),
-                        Filters.eq(STATUS, TF))));
+                        Filters.eq(STATUS, TECHNICAL_FAILURE_STATUS))));
     }
 
     /** A failure may only replace another failure; over a terminal result it is only annotated (section 6). */
     private static Bson replaceableFailure(String orderId, long version, String eventId) {
         return Filters.and(Filters.eq(ID, orderId), Filters.or(
-                Filters.and(Filters.lt(EVENT_VERSION, version), Filters.eq(STATUS, TF)),
+                Filters.and(Filters.lt(EVENT_VERSION, version), Filters.eq(STATUS, TECHNICAL_FAILURE_STATUS)),
                 Filters.and(Filters.eq(EVENT_VERSION, version), Filters.eq(EVENT_ID, eventId),
-                        Filters.eq(STATUS, TF))));
+                        Filters.eq(STATUS, TECHNICAL_FAILURE_STATUS))));
     }
 
     /** True when the stored document would now satisfy a write filter: the loser of a race was an older result. */
@@ -179,17 +176,15 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         long storedVersion = current.getLong(EVENT_VERSION);
         return storedVersion < version
                 || (storedVersion == version && eventId.equals(current.getString(EVENT_ID))
-                        && TF.equals(current.getString(STATUS)));
+                        && TECHNICAL_FAILURE_STATUS.equals(current.getString(STATUS)));
     }
 
-    private enum Verdict { STALE, VERSION_CONFLICT, SAME_EVENT }
-
-    private static Verdict verdict(Document current, long version, String eventId) {
+    private static ConditionalWriteVerdict verdict(Document current, long version, String eventId) {
         long storedVersion = current.getLong(EVENT_VERSION);
         if (storedVersion > version) {
-            return Verdict.STALE;
+            return ConditionalWriteVerdict.STALE;
         }
-        return eventId.equals(current.getString(EVENT_ID)) ? Verdict.SAME_EVENT : Verdict.VERSION_CONFLICT;
+        return eventId.equals(current.getString(EVENT_ID)) ? ConditionalWriteVerdict.SAME_EVENT : ConditionalWriteVerdict.VERSION_CONFLICT;
     }
 
     private static SaveOutcome classify(Document current, long version, String eventId) {
@@ -227,7 +222,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
 
     private boolean annotateOlderResult(ProcessedOrder failed) {
         Bson filter = Filters.and(Filters.eq(ID, failed.order().orderId()),
-                Filters.lt(EVENT_VERSION, failed.order().eventVersion()), Filters.in(STATUS, TERMINAL));
+                Filters.lt(EVENT_VERSION, failed.order().eventVersion()), Filters.in(STATUS, TERMINAL_STATUSES));
         Bson update = Updates.set(LAST_TECHNICAL_FAILURE, OrderDocumentMapper.lastTechnicalFailure(failed));
         return orders.updateOne(filter, update).getMatchedCount() > 0;
     }

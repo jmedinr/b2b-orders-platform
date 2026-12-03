@@ -6,13 +6,13 @@ import static org.awaitility.Awaitility.await;
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.support.RecordingMetrics;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
+import com.b2b.orders.application.port.out.TransientInfrastructureException;
 import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.validation.InvalidOrderException;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.domain.validation.ValidationError;
 import com.b2b.orders.domain.validation.ValidationErrorCode;
 import com.b2b.orders.infrastructure.persistence.ResultFixtures;
-import com.mongodb.MongoTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -117,7 +117,7 @@ class KafkaAdaptersIT {
         context.registerBean(PropertySourcesPlaceholderConfigurer.class, PropertySourcesPlaceholderConfigurer::new);
         context.register(KafkaEnabled.class);
         context.registerBean("template", KafkaTemplate.class, () -> KafkaInfrastructure.template(properties()));
-        context.registerBean(OrderCreatedListener.CONTAINER_FACTORY, ConcurrentKafkaListenerContainerFactory.class,
+        context.registerBean(KafkaConstants.CONTAINER_FACTORY, ConcurrentKafkaListenerContainerFactory.class,
                 () -> KafkaInfrastructure.containerFactory(properties(), template(), () -> UUID.randomUUID().toString(),
                         new RecordingMetrics(), Clock.systemUTC()));
         context.registerBean("listener", OrderCreatedListener.class, () -> {
@@ -296,7 +296,7 @@ class KafkaAdaptersIT {
         AtomicInteger calls = new AtomicInteger();
         script = draft -> {
             if (calls.incrementAndGet() <= 2) {
-                throw new MongoTimeoutException("no primary");
+                throw new TransientInfrastructureException("no primary");
             }
             return ProcessingOutcome.VERSION_CONFLICT;
         };
@@ -323,7 +323,7 @@ class KafkaAdaptersIT {
         AtomicInteger calls = new AtomicInteger();
         script = draft -> {
             if (calls.incrementAndGet() <= 5) {
-                throw new MongoTimeoutException("no primary");
+                throw new TransientInfrastructureException("no primary");
             }
             return ProcessingOutcome.APPROVED;
         };

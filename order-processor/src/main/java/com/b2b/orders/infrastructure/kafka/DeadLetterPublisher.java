@@ -2,6 +2,7 @@ package com.b2b.orders.infrastructure.kafka;
 
 import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.format.DateTimeFormatter;
@@ -34,11 +35,7 @@ class DeadLetterPublisher {
         this.clock = clock;
     }
 
-    /** What is known about the failed message; ids are only set when they passed the identifier pattern. */
-    record Failure(DltCategory category, String reason, int attempts, Optional<String> orderId,
-            Optional<String> eventId, String correlationId) {}
-
-    void send(ConsumerRecord<byte[], byte[]> original, Failure failure) {
+    void send(ConsumerRecord<byte[], byte[]> original, DeadLetterFailure failure) {
         String key = failure.orderId().orElseGet(() -> original.key() == null
                 ? null : new String(original.key(), StandardCharsets.UTF_8));
         ProducerRecord<String, byte[]> record =
@@ -56,7 +53,7 @@ class DeadLetterPublisher {
         add(record, DltContract.HEADER_CORRELATION_ID, failure.correlationId());
         KafkaSend.confirmed(template, record, properties.sendTimeout());
         metrics.deadLettered(failure.category().name());
-        EventLog.warn(LOG, "DLT_SENT", "message sent to the DLT category={} attempts={}", failure.category(),
+        EventLog.warn(LOG, LogEvents.DLT_SENT, "message sent to the DLT category={} attempts={}", failure.category(),
                 failure.attempts());
     }
 

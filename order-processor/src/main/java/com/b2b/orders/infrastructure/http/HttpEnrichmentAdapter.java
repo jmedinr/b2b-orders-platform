@@ -22,6 +22,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -45,17 +46,11 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
         this.caller = new ApiCaller(settings);
     }
 
-    private sealed interface Fetched {
-        record OfClient(Optional<Client> client) implements Fetched {}
-
-        record OfProduct(String productId, ProductLookup lookup) implements Fetched {}
-    }
-
     @Override
     public Enrichment enrich(Order order) {
         Deadline deadline = Deadline.after(settings.orderBudget());
         Semaphore productPermits = new Semaphore(settings.maxConcurrentProductCalls());
-        ApiCaller.Trace trace = new ApiCaller.Trace(order.eventId(), order.orderId());
+        CallTrace trace = new CallTrace(order.eventId(), order.orderId());
         Map<String, String> mdc = MDC.getCopyOfContextMap();
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             CompletionService<Fetched> completion = new ExecutorCompletionService<>(executor);
@@ -88,17 +83,17 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
         }
         Map<String, ProductLookup> ordered = new LinkedHashMap<>();
         order.items().forEach(line -> ordered.put(line.productId(), found.get(line.productId())));
-        EventLog.info(LOG, "ENRICHED", "client and {} products resolved", ordered.size());
+        EventLog.info(LOG, LogEvents.ENRICHED, "client and {} products resolved", ordered.size());
         return new Enrichment(client, ordered);
     }
 
-    private Optional<Client> fetchClient(Order order, ApiCaller.Trace trace, Deadline deadline) {
+    private Optional<Client> fetchClient(Order order, CallTrace trace, Deadline deadline) {
         URI uri = URI.create(base(settings.clientsBaseUrl()) + "/clients/" + safeId(order.clientId()));
         return caller.call(ExternalTarget.CLIENTS_API, uri, trace, new Semaphore(1), deadline,
                 CatalogMappers.client(order.clientId(), settings.retryAfterCap()));
     }
 
-    private ProductLookup fetchProduct(Order order, String productId, ApiCaller.Trace trace, Semaphore permits,
+    private ProductLookup fetchProduct(Order order, String productId, CallTrace trace, Semaphore permits,
             Deadline deadline) {
         URI uri = URI.create(base(settings.productsBaseUrl()) + "/products/" + safeId(productId) + "?market=" + order.market());
         return productCache.get(productId, order.market(), () -> caller.call(ExternalTarget.PRODUCTS_API, uri, trace,

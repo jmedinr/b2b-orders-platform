@@ -4,6 +4,7 @@ import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.application.port.out.TransientInfrastructureException;
 import com.b2b.orders.domain.validation.OrderLimits;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import org.slf4j.Logger;
@@ -38,14 +39,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(TransientInfrastructureException.class)
     ResponseEntity<Object> onTransient(TransientInfrastructureException failure, HttpServletRequest request) {
-        EventLog.warn(LOG, "HTTP_DEPENDENCY_UNAVAILABLE", "request failed, dependency unavailable error={}",
+        EventLog.warn(LOG, LogEvents.HTTP_DEPENDENCY_UNAVAILABLE, "request failed, dependency unavailable error={}",
                 failure.getClass().getSimpleName());
         return respond(ProblemType.SERVICE_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, request);
     }
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Object> onUnexpected(Exception failure, HttpServletRequest request) {
-        EventLog.warn(LOG, "HTTP_UNEXPECTED_ERROR", "request failed error={}", failure.getClass().getName());
+        EventLog.warn(LOG, LogEvents.HTTP_UNEXPECTED_ERROR, "request failed error={}", failure.getClass().getName());
         return respond(ProblemType.INTERNAL_ERROR, HttpStatus.INTERNAL_SERVER_ERROR, request);
     }
 

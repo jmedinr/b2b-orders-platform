@@ -13,7 +13,6 @@ import org.apache.kafka.common.errors.RetriableException;
  */
 final class InfrastructureFailure {
 
-    private static final int MAX_CAUSE_DEPTH = 10;
     private static final List<Class<? extends Throwable>> TRANSIENT = List.of(
             RetriableException.class,
             TimeoutException.class,
@@ -23,7 +22,7 @@ final class InfrastructureFailure {
 
     static boolean isTransient(Throwable failure) {
         Throwable current = failure;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+        for (int depth = 0; current != null && depth < KafkaConstants.MAX_CAUSE_DEPTH; depth++) {
             Throwable candidate = current;
             if (TRANSIENT.stream().anyMatch(type -> type.isInstance(candidate))) {
                 return true;

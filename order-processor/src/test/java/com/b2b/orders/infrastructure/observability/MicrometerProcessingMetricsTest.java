@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.b2b.orders.application.port.in.ProcessingOutcome;
 import com.b2b.orders.domain.model.FailureCategory;
-import com.b2b.orders.infrastructure.http.ProductCache;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
@@ -55,25 +54,7 @@ class MicrometerProcessingMetricsTest {
 
     @Test
     void should_report_cache_hits_and_misses_read_from_the_cache() {
-        ProductCache cache = new ProductCache() {
-            @Override
-            public com.b2b.orders.domain.model.ProductLookup get(String id, com.b2b.orders.domain.model.Market m,
-                    java.util.function.Supplier<com.b2b.orders.domain.model.ProductLookup> loader) {
-                return loader.get();
-            }
-
-            @Override
-            public long hits() {
-                return 7;
-            }
-
-            @Override
-            public long misses() {
-                return 3;
-            }
-        };
-
-        new ProductCacheMetrics(cache).bindTo(registry);
+        new ProductCacheMetrics(() -> 7, () -> 3).bindTo(registry);
 
         assertThat(registry.get("orders_product_cache_requests_total").tag("result", "hit").functionCounter().count())
                 .isEqualTo(7);

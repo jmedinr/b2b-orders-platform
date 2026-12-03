@@ -1,9 +1,16 @@
 package com.b2b.orders.infrastructure.persistence;
 
+import com.b2b.orders.domain.model.OrderStatus;
+import java.util.List;
+
 /** Field names and fixed values of the {@code orders} document (architecture proposal, Annex A). */
 final class OrderFields {
 
     static final int SCHEMA_VERSION_VALUE = 1;
+    static final int MAX_WRITE_ROUNDS = 3;
+    static final long PENDING_COUNT_TIMEOUT_MS = 2_000;
+    static final String TECHNICAL_FAILURE_STATUS = OrderStatus.TECHNICAL_FAILURE.name();
+    static final List<String> TERMINAL_STATUSES = List.of(OrderStatus.APPROVED.name(), OrderStatus.REJECTED.name());
 
     static final String ID = "_id";
     static final String SCHEMA_VERSION = "schemaVersion";

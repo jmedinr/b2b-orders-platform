@@ -22,6 +22,7 @@ import com.b2b.orders.infrastructure.http.ExternalApiProperties;
 import com.b2b.orders.infrastructure.http.HttpEnrichmentAdapter;
 import com.b2b.orders.infrastructure.http.ProductCache;
 import com.b2b.orders.infrastructure.http.ProductCacheProperties;
+import com.b2b.orders.infrastructure.kafka.KafkaConstants;
 import com.b2b.orders.infrastructure.kafka.KafkaInfrastructure;
 import com.b2b.orders.infrastructure.kafka.OrderCreatedListener;
 import com.b2b.orders.infrastructure.kafka.OrderKafkaProperties;
@@ -80,7 +81,7 @@ public class OrderProcessorConfiguration {
 
     @Bean
     ProductCacheMetrics productCacheMetrics(ProductCache cache) {
-        return new ProductCacheMetrics(cache);
+        return new ProductCacheMetrics(cache::hits, cache::misses);
     }
 
     @Bean
@@ -150,7 +151,7 @@ public class OrderProcessorConfiguration {
         return KafkaInfrastructure.resultPublisher(template, properties);
     }
 
-    @Bean(name = OrderCreatedListener.CONTAINER_FACTORY)
+    @Bean(name = KafkaConstants.CONTAINER_FACTORY)
     ConcurrentKafkaListenerContainerFactory<byte[], byte[]> orderCreatedContainerFactory(
             OrderKafkaProperties properties, KafkaTemplate<String, byte[]> template, IdGeneratorPort ids,
             ProcessingMetrics metrics, Clock clock) {

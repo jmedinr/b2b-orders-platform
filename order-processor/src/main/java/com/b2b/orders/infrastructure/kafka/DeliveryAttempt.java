@@ -12,17 +12,15 @@ import org.springframework.kafka.support.KafkaHeaders;
  */
 final class DeliveryAttempt {
 
-    private static final int HEADER_BYTES = Integer.BYTES;
-    private static final int FIRST = 1;
 
     private DeliveryAttempt() {}
 
     static int of(ConsumerRecord<?, ?> record) {
         Header header = record.headers().lastHeader(KafkaHeaders.DELIVERY_ATTEMPT);
-        if (header == null || header.value() == null || header.value().length != HEADER_BYTES) {
-            return FIRST;
+        if (header == null || header.value() == null || header.value().length != KafkaConstants.DELIVERY_ATTEMPT_HEADER_BYTES) {
+            return KafkaConstants.FIRST_ATTEMPT;
         }
         int attempt = ByteBuffer.wrap(header.value()).getInt();
-        return attempt < FIRST ? FIRST : attempt;
+        return attempt < KafkaConstants.FIRST_ATTEMPT ? KafkaConstants.FIRST_ATTEMPT : attempt;
     }
 }
