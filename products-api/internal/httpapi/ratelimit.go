@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-const retryAfterRateLimited = 1 // seconds: the bucket refills continuously, so one second always frees a token
-
 // tokenBucket is a global per-instance limiter: perSecond tokens refill continuously, up to a burst of perSecond.
 type tokenBucket struct {
 	mu        sync.Mutex

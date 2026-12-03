@@ -18,28 +18,12 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/config"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/httpapi"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/logging"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/storage/memory"
-)
-
-const (
-	serviceName = "products-api"
-	version     = "1.0.0"
-
-	readHeaderTimeout  = 2 * time.Second
-	readTimeout        = 5 * time.Second
-	writeTimeout       = 10 * time.Second
-	idleTimeout        = 60 * time.Second
-	maxHeaderBytes     = 16 << 10 // 16 KiB: GET-only API, no reason to accept the 1 MiB default
-	healthcheckTimeout = 2 * time.Second
-
-	healthcheckCommand = "healthcheck"
-	openapiCommand     = "openapi"
 )
 
 func main() {

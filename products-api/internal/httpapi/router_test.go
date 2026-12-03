@@ -302,3 +302,23 @@ func TestResponsesCarryNoServerBanner(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidMarketFromTheDomainIs400(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), stubGetter{err: product.ErrInvalidMarket})
+	body := assertProblem(t, get(t, router, productPath), http.StatusBadRequest, CodeInvalidParameter)
+	if body["detail"] != "Unsupported market" {
+		t.Fatalf("detail = %v", body["detail"])
+	}
+}
+
+func TestAbortHandlerPanicIsNotTurnedIntoAProblem(t *testing.T) {
+	handler := withRecover(slog.New(slog.DiscardHandler), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer func() {
+		if recover() != http.ErrAbortHandler {
+			t.Fatal("http.ErrAbortHandler must propagate")
+		}
+	}()
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, productPath, nil))
+}

@@ -55,3 +55,13 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadReadsRateLimitAndExplicitFalse(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{"RATE_LIMIT_PER_SECOND": "50", "FAULT_INJECTION_ENABLED": "false"}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.RatePerSecond != 50 || cfg.FaultInjection {
+		t.Fatalf("config = %+v, want rate 50 and fault injection off", cfg)
+	}
+}

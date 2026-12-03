@@ -14,35 +14,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 )
 
-const (
-	apiTitle   = "Products API"
-	apiVersion = "1.0.0"
-
-	// HealthPath is the liveness endpoint shared by every service of the platform.
-	HealthPath = "/health"
-	// OpenAPIPath serves the generated specification as /openapi.json and /openapi.yaml.
-	OpenAPIPath = "/openapi"
-
-	// serverURL is the address inside the container, as in the agreed contract (dev publishes it on 28081).
-	serverURL = "http://localhost:8081"
-)
-
-const apiDescription = `Product catalogue per market. Owner: products-api team.
-Exposes only what consumers need to price an order. Cost, margin, supplier, stock and
-storage identifiers are internal and are never part of this contract.
-
-Compatibility: additive, optional fields keep v1. Incompatible changes ship as /v2 in parallel
-(expand and contract). Consumers must ignore unknown fields.
-`
-
-// Option configures the router.
-type Option func(*routerOptions)
-
-type routerOptions struct {
-	faultInjection bool
-	ratePerSecond  int
-}
-
 // WithRateLimit limits the whole instance to perSecond requests per second (burst included); 429 beyond it.
 func WithRateLimit(perSecond int) Option {
 	return func(o *routerOptions) { o.ratePerSecond = perSecond }
@@ -104,16 +75,6 @@ func newConfig() huma.Config {
 	config.CreateHooks = nil
 	config.Transformers = []huma.Transformer{enrichProblems}
 	return config
-}
-
-// Health is the liveness body. The type name is the schema name in the generated specification.
-type Health struct {
-	_      struct{} `additionalProperties:"true"`
-	Status string   `json:"status" enum:"UP"`
-}
-
-type healthOutput struct {
-	Body Health
 }
 
 func registerHealth(api huma.API) {
