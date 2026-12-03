@@ -1,0 +1,44 @@
+{
+  "name": "b2b-orders-e2e",
+  "version": "0.0.1",
+  "description": "QA end-to-end suite: black-box tests of the running APIs, validated against contracts/",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "jest --runInBand",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint:ci": "eslint \"src/**/*.ts\" --max-warnings=0"
+  },
+  "dependencies": {
+    "@types/jest": "30.0.0",
+    "@types/node": "24.19.4",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "jest": "30.5.2",
+    "ts-jest": "29.4.15",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-prettier": "5.5.7",
+    "globals": "17.15.0",
+    "prettier": "3.10.1",
+    "typescript-eslint": "8.74.0"
+  },
+  "jest": {
+    "moduleFileExtensions": ["js", "json", "ts"],
+    "rootDir": "src",
+    "testRegex": ".*\\.e2e-spec\\.ts$",
+    "transform": {
+      "^.+\\.ts$": "ts-jest"
+    },
+    "testEnvironment": "node",
+    "testTimeout": 15000
+  }
+}

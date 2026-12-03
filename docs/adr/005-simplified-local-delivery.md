@@ -49,17 +49,16 @@ workflow reutilizable de otro repositorio.
 |---|---|
 | `./run.sh up` / `down` | Entorno de desarrollo (`b2b-orders-dev`) y su *smoke test* |
 | `./run.sh test` | Pruebas de los tres servicios dentro de contenedores |
-| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<versión>` desde `git archive HEAD`, despliega `b2b-orders-staging` y ejecuta el *smoke test*. Si pasa, añade la etiqueta `staging-verified-<versión>` |
+| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<versión>` desde `git archive HEAD`, despliega `b2b-orders-staging` y ejecuta el *smoke test*. No marca nada: la marca la escribe QA |
 | `./run.sh production [ref]` | Despliega en `b2b-orders-production` las etiquetas `staging-verified-<versión>` del código de `ref` (por defecto `HEAD`). No construye |
 
 - **Versión = árbol de código de git** (`HEAD^{tree}` abreviado a 12 caracteres), no el commit. El merge de
   `release` en `main` crea un commit nuevo con el mismo árbol, así que production en `main` encuentra lo que pasó
   staging en `release`; si el código difiere, se niega. Mismo principio que `verified-tree` en ADR-004.
 - `staging` exige un árbol de trabajo limpio y construye desde `git archive HEAD`: los archivos ignorados nunca
-  entran en una imagen. Antes de construir borra la marca previa de esa versión, para que un intento fallido no
-  deje una marca que apunte a otra imagen.
-- `production` despliega la propia etiqueta `staging-verified-<versión>`, no `:<versión>`: esa etiqueta solo se
-  crea tras un staging correcto, mientras que `:<versión>` cambia en cada build.
+  entran en una imagen. `./run.sh e2e staging` (QA) deriva la versión de las imágenes en marcha (las cuatro, misma versión), exige que sea la de `HEAD`, construye la imagen QA desde `git archive HEAD`, borra la marca previa de esa versión y solo etiqueta `staging-verified-<versión>` si la suite pasa; `e2e dev` nunca marca.
+- `production` despliega la propia etiqueta `staging-verified-<versión>`, no `:<versión>`: esa etiqueta solo la escribe QA tras una
+  suite correcta en staging, mientras que `:<versión>` cambia en cada build.
 - `scripts/deploy.sh` mantiene el *rollback* de los cuatro servicios (fallo de salud, *smoke test* o Ctrl+C) y la
   negativa a desplegar con el proyecto antiguo `b2b-orders` activo. Acepta etiquetas locales por versión
   (con o sin `staging-verified-`) o imágenes fijadas por *digest*; nunca `latest`.
@@ -92,6 +91,15 @@ repositorio*).
 - **Sin artefacto compartido:** cada máquina construye sus imágenes. Los Dockerfiles fijan versiones exactas
   de las imágenes base, así que las diferencias entre máquinas se limitan a lo que cambie en los repositorios de
   paquetes en el momento del build.
+
+## Actualización: QA end-to-end separado del despliegue
+
+El despliegue (`scripts/deploy.sh`) despliega y comprueba que el entorno está sano: *smoke test* no funcional
+(salud, aislamiento de red, tópicos, MongoDB) y, en production, una compuerta de configuración (la simulación de
+fallos debe estar apagada, T-35; si no, *rollback*). Las pruebas funcionales de las APIs viven en una suite QA
+aparte (`e2e/`; `qa-e2e` no es un entorno sino un contenedor ejecutor de pruebas, bajo `profiles: ["qa"]`) que se ejecuta con `./run.sh e2e [dev|staging]` contra un
+entorno ya levantado. `deploy.sh` nunca la invoca, y `run.sh` se niega a ejecutarla contra production. El CI la
+ejecuta contra staging como un paso propio, tras el despliegue. **La marca `staging-verified-<versión>` que production exige la escribe QA (`./run.sh e2e staging`, solo si la suite pasa), no el despliegue.**
 
 ## Condiciones para revisar esta decisión
 

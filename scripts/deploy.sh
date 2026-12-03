@@ -4,13 +4,15 @@
 #   staging:    project b2b-orders-staging,    host ports 1808x
 #   production: project b2b-orders-production, host ports 808x, fault injection always off
 #
-# Both are health-gated and smoke-tested after deploying (the smoke test is read-only). In production it also
-# proves that fault injection is off (T-35).
+# Both are health-gated and verified after deploying with the read-only, non-functional smoke test (health, network
+# isolation, topics, database). In production it also checks the running containers' configuration: fault injection
+# must be off (T-35). That is a deployment safety gate, not a test: API behaviour is checked by the separate QA
+# end-to-end suite (./run.sh e2e), which this script never runs.
 #
 # Required environment: PRODUCTS_API_IMAGE, CLIENTS_API_IMAGE, ORDER_PROCESSOR_IMAGE, KAFKA_INIT_IMAGE, each either a
 # local tag b2b-orders/<service>:[staging-verified-]<code version> (built by ./run.sh) or an image pinned by digest.
 #
-# On failure (unhealthy services, failed smoke test, or Ctrl+C) it redeploys the images that were deployed before,
+# On failure (unhealthy services, failed verification, or Ctrl+C) it redeploys the images that were deployed before,
 # for ALL four services, and exits non-zero. Data (MongoDB, Kafka) is never rolled back.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -25,6 +27,8 @@ DIGEST_REF_PATTERN='^[a-z0-9./_-]+(:[0-9]+)?(/[a-z0-9._-]+)*@sha256:[0-9a-f]{64}
 LOCAL_REF_PATTERN='^b2b-orders/(products-api|clients-api|order-processor|kafka-init):(staging-verified-)?[0-9a-f]{7,40}$'
 # service -> variable holding its image (kafka-init included: a broken provisioning image must roll back too)
 SERVICES="products-api:PRODUCTS_API_IMAGE clients-api:CLIENTS_API_IMAGE order-processor:ORDER_PROCESSOR_IMAGE kafka-init:KAFKA_INIT_IMAGE"
+
+FAULT_INJECTION_SERVICES="products-api clients-api"   # services that can simulate failures (RF-27)
 
 case "$TARGET" in
   staging)
@@ -47,7 +51,19 @@ for entry in $SERVICES; do
   fi
 done
 
+# shellcheck source=scripts/lib/fault-gate.sh
+. scripts/lib/fault-gate.sh
+# shellcheck source=scripts/lib/rollback-snapshot.sh
+. scripts/lib/rollback-snapshot.sh
+
+# The QA suite is a Compose profile that deployments must never start, whatever COMPOSE_PROFILES the shell has.
+export COMPOSE_PROFILES=""
 compose() { docker compose -p "$COMPOSE_PROJECT_NAME" -f "$DEPLOY_COMPOSE_FILE" "$@"; }
+deployment_services="$(compose config --services)"
+if printf '%s\n' "$deployment_services" | grep -qx "qa-e2e"; then
+  echo "qa-e2e is part of the deployment model; the QA suite must stay behind its Compose profile" >&2
+  exit 2
+fi
 
 # Before environments had their own project names, everything ran as "b2b-orders" on ports 808x. A leftover of that
 # stack would make the first production deployment fail on busy ports with nothing to roll back to.
@@ -72,7 +88,10 @@ for entry in $SERVICES; do
   docker image rm "$(rollback_tag "$svc")" >/dev/null 2>&1 || true
   container="$(compose ps -a -q "$svc" 2>/dev/null | head -n 1 || true)"
   if [ -n "$container" ]; then
-    docker tag "$(docker inspect -f '{{.Image}}' "$container")" "$(rollback_tag "$svc")"
+    snapshot_service "$container" "$(rollback_tag "$svc")" || {
+      echo "   no rollback image for $svc (previous image no longer exists); rollback disabled" >&2
+      rollback_available=false
+    }
   else
     rollback_available=false
   fi
@@ -98,11 +117,43 @@ rollback() {
 }
 trap 'echo "== Deployment interrupted" >&2; rollback; exit 130' INT TERM
 
-# --pull missing: our images are local builds tagged by commit; infrastructure images keep their exact tags.
+# Our images have pull_policy never in the Compose file, so a local tag can never be satisfied from a registry
+# image of the same name. Images pinned by digest are immutable, so those (and only those) are pulled explicitly.
+for entry in $SERVICES; do
+  var="${entry#*:}"
+  if [[ "${!var}" =~ $DIGEST_REF_PATTERN ]] && ! docker image inspect "${!var}" >/dev/null 2>&1; then
+    docker pull "${!var}" || { echo "cannot pull ${!var}" >&2; exit 1; }
+  fi
+done
+
+# Infrastructure images (Kafka, MongoDB) keep their exact tags and are pulled when missing.
 if ! compose up -d --no-build --pull missing --remove-orphans --wait --wait-timeout "$WAIT_TIMEOUT_SECONDS"; then
   compose ps -a
   rollback
   exit 1
+fi
+
+# T-35: fault injection must be off in production. The gate reads the configuration of ALL containers of each
+# service (scripts/lib/fault-gate.sh, tested by scripts/test-fault-gate.sh). It checks configuration, not behaviour.
+if [ "$TARGET" = production ]; then
+  # shellcheck disable=SC2086   # FAULT_INJECTION_SERVICES is a word list on purpose
+  offenders="$(fault_gate_offenders "$COMPOSE_PROJECT_NAME" $FAULT_INJECTION_SERVICES)"
+  if [ -n "$offenders" ]; then
+    echo "Production gate failed: fault injection is not off in: ${offenders}" >&2
+    rollback
+    # shellcheck disable=SC2086
+    offenders="$(fault_gate_offenders "$COMPOSE_PROJECT_NAME" $FAULT_INJECTION_SERVICES)"
+    if [ -n "$offenders" ]; then
+      # Rolling back did not fix it (or there was nothing to roll back to): never leave it serving.
+      echo "== Still not off after rollback: ${offenders}" >&2
+      echo "$offenders" | while read -r offender _; do
+        [ "$offender" = "" ] || compose stop "$offender" >&2 || true
+      done
+      echo "== Offending services stopped; manual intervention needed" >&2
+    fi
+    exit 1
+  fi
+  echo "   production gate: fault injection is off in $FAULT_INJECTION_SERVICES"
 fi
 
 if ! sh scripts/smoke-test.sh "$COMPOSE_PROJECT_NAME"; then
