@@ -14,8 +14,11 @@ import com.b2b.orders.domain.pricing.LinePricer;
 import com.b2b.orders.domain.pricing.OrderPricer;
 import com.b2b.orders.domain.pricing.TaxPolicy;
 import com.b2b.orders.domain.validation.OrderValidator;
+import com.b2b.orders.infrastructure.http.CaffeineProductCache;
 import com.b2b.orders.infrastructure.http.ExternalApiProperties;
 import com.b2b.orders.infrastructure.http.HttpEnrichmentAdapter;
+import com.b2b.orders.infrastructure.http.ProductCache;
+import com.b2b.orders.infrastructure.http.ProductCacheProperties;
 import com.b2b.orders.infrastructure.kafka.KafkaInfrastructure;
 import com.b2b.orders.infrastructure.kafka.OrderCreatedListener;
 import com.b2b.orders.infrastructure.kafka.OrderKafkaProperties;
@@ -45,7 +48,8 @@ import org.springframework.kafka.core.KafkaTemplate;
  */
 @Configuration
 @EnableKafka
-@EnableConfigurationProperties({ExternalApiProperties.class, MongoProperties.class, OrderKafkaProperties.class})
+@EnableConfigurationProperties({ExternalApiProperties.class, ProductCacheProperties.class, MongoProperties.class,
+        OrderKafkaProperties.class})
 public class OrderProcessorConfiguration {
 
     @Bean
@@ -76,9 +80,16 @@ public class OrderProcessorConfiguration {
                 publisher, ids, observer, clock);
     }
 
+    @Bean
+    ProductCache productCache(ProductCacheProperties properties) {
+        return properties.enabled()
+                ? new CaffeineProductCache(properties.ttl(), properties.maxSize(), System::nanoTime)
+                : ProductCache.PASS_THROUGH;
+    }
+
     @Bean(destroyMethod = "close")
-    HttpEnrichmentAdapter orderEnrichment(ExternalApiProperties properties) {
-        return new HttpEnrichmentAdapter(properties);
+    HttpEnrichmentAdapter orderEnrichment(ExternalApiProperties properties, ProductCache productCache) {
+        return new HttpEnrichmentAdapter(properties, productCache);
     }
 
     @Bean(destroyMethod = "close")

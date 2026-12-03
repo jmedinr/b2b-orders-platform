@@ -17,6 +17,10 @@ order-processor:
     retry-after-cap: ${HTTP_RETRY_AFTER_CAP:2s}
     order-budget: ${ORDER_HTTP_BUDGET:10s}
     max-concurrent-product-calls: ${MAX_CONCURRENT_PRODUCT_CALLS:8}
+  cache:
+    products:
+      ttl: ${PRODUCT_CACHE_TTL:60s}        # 0s disables; a changed product is seen stale for at most one TTL
+      max-size: ${PRODUCT_CACHE_MAX_SIZE:10000}
   mongodb:
     uri: ${MONGODB_URI:mongodb://mongodb:27017/?replicaSet=rs0}
     database: ${MONGODB_DATABASE:orders}

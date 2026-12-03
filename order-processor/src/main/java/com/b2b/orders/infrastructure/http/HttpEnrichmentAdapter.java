@@ -37,9 +37,11 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
 
     private final ExternalApiProperties settings;
     private final ApiCaller caller;
+    private final ProductCache productCache;
 
-    public HttpEnrichmentAdapter(ExternalApiProperties settings) {
+    public HttpEnrichmentAdapter(ExternalApiProperties settings, ProductCache productCache) {
         this.settings = settings;
+        this.productCache = productCache;
         this.caller = new ApiCaller(settings);
     }
 
@@ -99,8 +101,8 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
     private ProductLookup fetchProduct(Order order, String productId, ApiCaller.Trace trace, Semaphore permits,
             Deadline deadline) {
         URI uri = URI.create(base(settings.productsBaseUrl()) + "/products/" + safeId(productId) + "?market=" + order.market());
-        return caller.call(ExternalTarget.PRODUCTS_API, uri, trace, permits, deadline,
-                CatalogMappers.product(productId, settings.retryAfterCap()));
+        return productCache.get(productId, order.market(), () -> caller.call(ExternalTarget.PRODUCTS_API, uri, trace,
+                permits, deadline, CatalogMappers.product(productId, settings.retryAfterCap())));
     }
 
     /** The order was validated already; this keeps a path segment from ever being built from an unchecked value. */
