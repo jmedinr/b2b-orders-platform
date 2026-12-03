@@ -8,9 +8,9 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Tax rate by market and product tax category; an EXEMPT client regime overrides the table. Every other regime,
- * SIMPLIFIED included, uses the table: simplified regimes change how the buyer pays its own taxes, not the VAT
- * charged on the goods it buys.
+ * Tax rate by market and product tax category (PDF section 7); an EXEMPT client regime overrides the table (PDF
+ * section 7). The guide does not define SIMPLIFIED: it uses the table like GENERAL, following tax practice (simplified
+ * regimes change how the buyer pays its own taxes, not the VAT charged on the goods it buys).
  */
 public class TaxPolicy {
 
