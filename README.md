@@ -334,8 +334,8 @@ Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y 
   `PRODUCT_NOT_FOUND`.
 - Una suite de `clients-api` se añade como `e2e/src/clients-api/*.e2e-spec.ts`; las URL base llegan por
   `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
-- En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue (`./run.sh e2e staging`), y el job
-  `e2e` revisa tipos y *lint* de la suite.
+- **QA es la puerta hacia production**: `./run.sh e2e staging`, si la suite pasa, marca la versión desplegada (etiquetas `staging-verified-<versión>`); el despliegue no marca. La imagen QA se construye desde `git archive HEAD` y `HEAD` debe ser la versión desplegada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue, y el job
+  `e2e suite (typecheck, lint)` revisa tipos y *lint* de la suite.
 
 ## Entornos y despliegue
 
@@ -351,7 +351,7 @@ flujo completo. El CI ejecuta este mismo flujo en cada PR.
 
 ```
 código commiteado ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<servicio>:<versión> ──▶ staging + smoke test
-                                                │ solo si staging pasa: etiqueta staging-verified-<versión>
+                                                │ ./run.sh e2e staging (QA): solo si pasa, etiqueta staging-verified-<versión>
                                                 ▼
                      ./run.sh production ──▶ esas MISMAS imágenes, sin reconstruir ──▶ production
 ```
@@ -360,8 +360,7 @@ código commiteado ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<se
   `main` se crea un commit nuevo con el mismo código, así que `./run.sh production` desde `main` encuentra las
   imágenes que pasaron staging en `release`. Si `main` tiene código distinto, se niega.
 - **staging** exige un árbol de trabajo sin cambios y construye desde `git archive HEAD`: los archivos ignorados
-  (`node_modules`, `target`, `.env`…) nunca entran en una imagen. Antes de construir borra cualquier marca anterior
-  de esa versión, así que un intento fallido no deja una marca vieja.
+  (`node_modules`, `target`, `.env`…) nunca entran en una imagen. **El despliegue no marca nada**: la marca la escribe QA, con `./run.sh e2e staging`. Esa orden deriva la versión de las imágenes en marcha (los cuatro servicios deben ser `b2b-orders/<servicio>:<versión>` de la misma versión) y exige que sea la de `HEAD`; construye la imagen QA desde `git archive HEAD`, borra cualquier marca anterior de esa versión y solo etiqueta si la suite pasa. `./run.sh e2e dev` nunca marca.
 - **production** no construye ni prueba: despliega directamente las etiquetas `staging-verified-<versión>`.
   `[ref]` es una rama o un commit (por defecto `HEAD`).
 - **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* (salud,
@@ -400,8 +399,8 @@ feature/* ──PR──▶ release ──PR──▶ main
 4. **Paquetes de GHCR** del diseño anterior: su visibilidad es independiente de la del repositorio. Borrarlos en
    *Packages* (o confirmar que siguen privados).
 5. **Protección de ramas** (*Settings → Branches*) en `release` y `main`: PR obligatorio, revisión de CODEOWNERS y
-   como *required status checks* los 6 jobs de `ci.yml` (se eligen por nombre de job, no de workflow):
-   `products-api (Go)`, `clients-api (NestJS)`, `order-processor (Java)`, `contracts`, `security` y
+   como *required status checks* los 7 jobs de `ci.yml` (se eligen por nombre de job, no de workflow):
+   `products-api (Go)`, `clients-api (NestJS)`, `e2e suite (typecheck, lint)`, `order-processor (Java)`, `contracts`, `security` y
    `deployment test (staging → production)`. Sin esto, los controles del CI son solo detectivos: un PR puede
    modificarlos.
 6. ***Actions → General***:
