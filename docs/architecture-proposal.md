@@ -1,8 +1,8 @@
 # Propuesta de arquitectura — Plataforma confiable de pedidos B2B
 
-> Documento escrito **antes** de iniciar la implementación (2026-12-01).
-> Las diferencias entre esta propuesta y lo finalmente construido se registran en
-> [`implementation-notes.md`](implementation-notes.md). Decisiones clave: [ADR-001](adr/001-concurrency-model.md),
+> Documento de diseño escrito **antes** de iniciar la implementación (2026-12-01) y sincronizado con el código al
+> cierre: donde la implementación difirió se corrigió el texto o se añadió una nota **Implementado así**. Las
+> decisiones y hallazgos de la construcción están en [`implementation-notes.md`](implementation-notes.md). Decisiones clave: [ADR-001](adr/001-concurrency-model.md),
 > [ADR-002](adr/002-persistence-publication-consistency.md), [ADR-003](adr/003-openapi-generation-and-drift.md).
 > Patrones de arquitectura y de diseño aplicados (y descartados): [Anexo C](#anexo-c--patrones-de-arquitectura-y-de-diseño).
 > Requisitos funcionales y no funcionales, casos de uso y de abuso, requisitos de seguridad y matriz de amenazas
@@ -73,7 +73,7 @@ flowchart LR
 
 | Componente | Es dueño de | Expone | Consume | **No** conoce |
 |---|---|---|---|---|
-| `order-processor` | Ciclo de vida del pedido, elegibilidad, cálculo, estado final, colección `orders`, contratos `orders.processed.v1` y DLT | (Opcional) `GET /orders/{orderId}` | `orders.created.v1`, ambas APIs | Cómo almacenan sus datos las APIs; reglas internas del catálogo |
+| `order-processor` | Ciclo de vida del pedido, elegibilidad, cálculo, estado final, colección `orders`, contratos `orders.processed.v1` y DLT | `GET /orders/{orderId}` (solo lectura, `contracts/openapi/order-processor.yaml`) | `orders.created.v1`, ambas APIs | Cómo almacenan sus datos las APIs; reglas internas del catálogo |
 | `products-api` | Catálogo por mercado: existencia, estado, `taxCategory` | `GET /products/{productId}?market=` | — | Pedidos, clientes, tasas de impuestos |
 | `clients-api` | Identidad del distribuidor: estado, segmento, régimen fiscal, mercado | `GET /clients/{clientId}` | — | Productos, pedidos, cálculo de impuestos |
 
@@ -110,22 +110,29 @@ se introduce al tercer caso real, no por anticipación.
 ```
 order-processor/src/main/java/com/b2b/orders/
 ├── domain/                      # Java puro: sin Spring, Kafka, Mongo, HTTP ni DTOs externos
-│   ├── model/                   # Order, OrderLine, Client, Product, Money, Market, Currency,
-│   │                            # TaxCategory, TaxRegime, Segment, OrderStatus, RejectionReason
+│   ├── model/                   # Order, OrderLine, Client, Product, Market, Currency, TaxCategory, TaxRegime,
+│   │                            # Segment, OrderStatus, ReasonCode, RejectionReason, MessageTrace, StoredResult…
 │   ├── pricing/                 # TaxPolicy (tabla mercado×categoría), DiscountPolicy, LinePricer, OrderPricer
 │   ├── eligibility/             # EligibilityPolicy → Decision (aprobado | rechazado con razón)
-│   └── validation/              # OrderValidator (reglas del contrato de entrada sobre el modelo)
+│   ├── idempotency/             # ReceivedEventClassifier → EventDisposition (nuevo, duplicado, obsoleto, conflicto)
+│   └── validation/              # OrderDraft → OrderValidator → Order (todas las violaciones, sin valores)
 ├── application/
-│   ├── port/in/                 # ProcessOrderUseCase
-│   ├── port/out/                # ClientCatalogPort, ProductCatalogPort, OrderRepositoryPort,
-│   │                            # ResultPublisherPort, DeadLetterPort, Clock/IdGenerator
-│   └── service/                 # ProcessOrderService: orquestación, clasificación de resultados
+│   ├── port/in/                 # ProcessOrderUseCase, GetOrderUseCase
+│   ├── port/out/                # OrderEnrichmentPort, OrderRepositoryPort, ResultPublisherPort,
+│   │                            # ProcessingMetrics, DecisionObserver, IdGeneratorPort
+│   └── service/                 # ProcessOrderService, GetOrderService
 └── infrastructure/
-    ├── kafka/                   # OrderCreatedListener, mensajes externos, publishers, mapeos
-    ├── http/                    # RestClient adapters, DTOs de las APIs, clasificador de errores, retry
-    ├── persistence/             # OrderDocument, MongoOrderRepository (escritura condicional), índices
-    └── config/                  # Beans, propiedades tipadas (@ConfigurationProperties), virtual threads
+    ├── kafka/                   # OrderCreatedListener, parser, DeadLetterPublisher, DltContract, KafkaErrorHandling
+    ├── http/                    # HttpEnrichmentAdapter (RestClient), ApiCaller (reintentos), ProductCache
+    ├── persistence/             # MongoOrderRepository (escritura condicional), OrderDocumentMapper, OrderIndexes
+    ├── web/                     # OrderController (GET /orders/{orderId}), errores RFC 9457, cabeceras de seguridad
+    ├── observability/           # DecisionLogger, MicrometerProcessingMetrics, métricas de caché y de PENDING
+    └── config/                  # Beans y registro de propiedades (cada adaptador declara las suyas)
 ```
+
+> **Implementado así.** No hay `ClientCatalogPort`/`ProductCatalogPort`: el caso de uso depende de un único
+> `OrderEnrichmentPort` que devuelve cliente y productos juntos o falla. El envío a la DLT es del adaptador de Kafka
+> (`DeadLetterPublisher`), no un puerto de aplicación.
 
 **Cuatro representaciones distintas, mapeos explícitos entre ellas:**
 
@@ -134,7 +141,7 @@ order-processor/src/main/java/com/b2b/orders/
 | Mensaje externo (entrada/salida) | `infrastructure/kafka` | `OrderCreatedMessage`, `OrderProcessedMessage` |
 | DTO de API externa | `infrastructure/http` | `ClientResponse`, `ProductResponse`, `ProblemDetail` |
 | Dominio | `domain` | `Order`, `OrderLine`, `PricedLine`, `Decision` |
-| Persistencia | `infrastructure/persistence` | `OrderDocument` (con `Decimal128`, `schemaVersion`) |
+| Persistencia | `infrastructure/persistence` | Documento BSON (`OrderDocumentMapper`, `Decimal128`, `schemaVersion`) |
 
 Una regla **ArchUnit** hace fallar el build si `domain` importa `org.springframework`, `org.apache.kafka`,
 `org.bson`, `com.mongodb` o clases de `infrastructure`. La independencia del dominio pasa a ser un invariante
@@ -144,11 +151,12 @@ verificable, no una convención.
 
 ```
 products-api/
-├── cmd/products-api/main.go       # wiring, config, servidor, apagado controlado
+├── cmd/products-api/main.go       # wiring, servidor, apagado controlado
 └── internal/
     ├── product/                   # Product, Market, Status, TaxCategory, errores de dominio, Service
     ├── storage/memory/            # Repository en memoria + datos semilla (≥10 productos, 3 mercados)
-    └── httpapi/                   # operaciones Huma, middleware (correlación, recover, logging), problem+json
+    ├── httpapi/                   # operaciones Huma, middleware (correlación, recover, límite de tasa), problem+json, simulación de fallos
+    ├── config/ y logging/         # configuración por entorno y logs JSON
 ```
 
 La interfaz `Repository` se declara **donde se consume** (`product`), como es idiomático en Go. El handler no
@@ -171,8 +179,9 @@ clients-api/src/
 │   ├── clients.repository.ts      # interfaz + token de inyección
 │   ├── in-memory-clients.repository.ts  # implementación con datos semilla (≥6 clientes)
 │   └── dto/                       # GetClientParamsDto, ClientResponseDto
-├── common/                        # filtro global problem+json, middleware de correlación, logger
-└── health/                        # healthcheck
+├── common/                        # filtro global problem+json, correlación, límite de tasa, logs
+├── faults/                        # simulación de fallos (solo con FAULT_INJECTION_ENABLED)
+├── openapi/ y health/             # generación de OpenAPI y healthcheck
 ```
 
 El controller no contiene reglas ni datos. El repositorio se inyecta por token, así que cambiar a una base de
@@ -209,6 +218,9 @@ sequenceDiagram
     L-->>K: commit del offset (al retornar sin excepción)
 ```
 
+> **Implementado así.** El paralelismo (virtual threads), el semáforo de 8 y el presupuesto de 10 s viven en
+> `HttpEnrichmentAdapter`, detrás de `OrderEnrichmentPort`; `ProcessOrderService` no conoce *executors*.
+
 ### Matriz de errores
 
 | Categoría | Ejemplos | ¿Reintento? | Estado persistido | Salida |
@@ -230,8 +242,8 @@ de forma masiva y silenciosa. Solo un 404 con `code` reconocido es una respuesta
 
 **Por qué persistencia y publicación no van a la DLT.** El mensaje es válido; el fallo es nuestra infraestructura.
 Mandarlo a la DLT convertiría una caída de minutos en un *replay* manual masivo y rompería el orden por pedido.
-Bloquear la partición conserva el orden y se recupera solo. Para evitar un bloqueo silencioso hay alerta por
-*consumer lag* y por la métrica de reintentos de infraestructura.
+Bloquear la partición conserva el orden y se recupera solo. El bloqueo se detecta por el *lag* del grupo y por los
+logs de reintento; no hay alerta automática de *lag* (riesgo residual en `implementation-notes.md`).
 
 **Respuesta parcial.** Si el cliente responde pero un producto agota sus reintentos, **todo** el pedido queda en
 `TECHNICAL_FAILURE`. Nunca hay aprobación parcial. Esto vale con independencia del estado del cliente: un cliente `BLOCKED` con un producto en fallo también termina en `TECHNICAL_FAILURE`, porque el puerto de enriquecimiento (`OrderEnrichmentPort`) entrega cliente y productos juntos o falla. Las llamadas aún en curso se cancelan al cerrar el *executor*.
@@ -284,8 +296,8 @@ infraestructura. Así no se multiplican capas de reintento (3 HTTP × N Kafka).
 
 - **Entre pedidos:** paralelismo por partición. `concurrency` del listener = número de particiones. Dentro de una
   partición el procesamiento es secuencial, lo que preserva el orden por `orderId`.
-- **Dentro de un pedido:** llamadas HTTP en paralelo sobre **virtual threads** (Java 21) con `RestClient` síncrono,
-  limitadas por un semáforo. Código imperativo, fácil de depurar y de correlacionar en logs.
+- **Dentro de un pedido:** llamadas HTTP en paralelo sobre **virtual threads** (Java 21) con Spring `RestClient` síncrono sobre
+  `JdkClientHttpRequestFactory` (cliente HTTP del JDK), limitadas por un semáforo dentro del adaptador HTTP. Código imperativo, fácil de depurar y de correlacionar en logs.
 
 ### Idempotencia: un documento por pedido + escritura condicional atómica
 
@@ -405,7 +417,7 @@ complejidad.
     `WriteError` de MongoDB distinto de E11000.
   - Así ni un bug ni un error permanente bloquean la partición para siempre (*poison pill*).
   - El envío a la DLT lo hace el **mismo publicador propio** que el resto de categorías: un
-    `ConsumerRecordRecoverer` que delega en `DeadLetterPort`.
+    `ConsumerRecordRecoverer` que delega en `DeadLetterPublisher`.
   - No se usa el `DeadLetterPublishingRecoverer` por defecto, que añade cabeceras `kafka_dlt-*` con el *stack trace*
     y no las `x-*` del contrato.
 
@@ -468,6 +480,7 @@ para la corrección (la re-entrega ya recupera), pero cubre una intervención ma
 | `GET /clients/{clientId}` | `clients-api` | `order-processor` | `contracts/openapi/clients-api.yaml` |
 | `orders.processed.v1` | `order-processor` | Sistemas aguas abajo | `contracts/events/orders.processed.v1.schema.json` |
 | `orders.processing.dlt` | `order-processor` | Operación / soporte | `contracts/README.md` |
+| `GET /orders/{orderId}` | `order-processor` | Consultas operativas | `contracts/openapi/order-processor.yaml` (a mano) |
 | Error HTTP (RFC 9457) | Estándar transversal (Tech Lead) | Todos | `contracts/openapi/common/problem.yaml` |
 
 `CODEOWNERS` asigna cada archivo de `contracts/` a su equipo propietario y exige su aprobación para cambiarlo.
@@ -520,9 +533,9 @@ el código (Huma en Go, `@nestjs/swagger` en NestJS):
     generada desde los mismos tipos sería tautológico.
   - `clients-api` valida sus respuestas reales contra la especificación generada, porque sus decoradores pueden no
     coincidir con lo que devuelve.
-- **Lado consumidor:** los stubs WireMock de `order-processor` se construyen desde fixtures en
-  `contracts/examples/http/`, que CI valida contra la especificación vigente. Si el contrato cambia, las fixtures
-  dejan de validar y el cambio se detecta.
+- **Lado consumidor:** los stubs WireMock de `order-processor` están en el propio test (`HttpTestData`) con la forma de
+  las especificaciones vigentes. *Pendiente:* extraerlos a `contracts/examples/http/` y validarlos en CI
+  (`contracts/README.md`).
 
 ### Información que no debe filtrarse
 
@@ -543,14 +556,14 @@ el código (Huma en Go, `@nestjs/swagger` en NestJS):
 | Dos versiones de un pedido nuevo se insertan a la vez (zombi tras rebalanceo) | La versión nueva se clasifica como obsoleta y se pierde | Relectura tras E11000 y reintento acotado | Test con dos hilos que insertan v1 y v2 a la vez |
 | Un proceso lento marca `PUBLISHED` sobre una versión nueva | El evento de la versión nueva no se publica nunca | `PUBLISHED` condicional a `publication.eventId` | Test del adaptador MongoDB |
 | Un fallo técnico de v2 borra el resultado publicado de v1 | La fuente de verdad diverge de lo publicado | `lastTechnicalFailure` sin tocar el resultado vigente | Test E2E v1 aprobado → v2 con API caída |
-| Error no transitorio tras persistir `PENDING` | Pedido persistido sin evento | Gauge y alerta obligatorios de `PENDING`; *relay* opcional | Alerta en el entorno |
+| Error no transitorio tras persistir `PENDING` | Pedido persistido sin evento | Gauge y alerta (`infra/observability/alerts.yml`) de `PENDING`; *relay* no implementado | `promtool test rules` |
 | Pérdida de pedido al agotar reintentos de infraestructura | Pedido desaparece | `DefaultErrorHandler` sin límite para infraestructura | Test E2E con MongoDB detenido |
-| Rebalanceo por procesamiento lento | Re-entregas en cascada | Presupuesto por pedido + `max.poll.records=3` | Métrica de rebalanceos y lag |
+| Rebalanceo por procesamiento lento | Re-entregas en cascada | Presupuesto por pedido + `max.poll.records=3` | *Lag* del grupo (Kafka); sin alerta propia |
 | Precisión decimal | Diferencias contables | `BigDecimal` de extremo a extremo: Jackson `USE_BIG_DECIMAL_FOR_FLOATS`, `Decimal128` en MongoDB (Spring Data guarda `BigDecimal` como texto por defecto) | Tests de redondeo + test de persistencia que verifica el tipo BSON |
 | `quantity` decimal truncada a entero | Pedido calculado con cantidad incorrecta | Leer `quantity` como decimal y exigir parte fraccionaria cero (`24.0` válida, `24.5` inválida), coherente con JSON Schema | Tests con `24.0` y `24.5` |
 | Timeouts de infraestructura ausentes | Un MongoDB o Kafka colgado supera `max.poll.interval.ms` y provoca un rebalanceo | Timeouts explícitos de MongoDB y del productor; `max.poll.records=3` | Revisión de configuración + test con MongoDB detenido |
-| Pinning de virtual threads (`synchronized` en librerías, Java 21) | Pérdida de throughput | Medir con `-Djdk.tracePinnedThreads`; condición de revisión en ADR-001 | Prueba de carga opcional |
-| Avalancha a la DLT durante una caída de una API | Muchos `TECHNICAL_FAILURE`, *replay* manual | Reintentos acotados; propuesta de pausar el consumer ante tasa de error alta | Alerta por tasa de DLT |
+| Pinning de virtual threads (`synchronized` en librerías, Java 21) | Pérdida de throughput | Condición de revisión en ADR-001 | `./run.sh load` ([`load-test.md`](load-test.md)) |
+| Avalancha a la DLT durante una caída de una API | Muchos `TECHNICAL_FAILURE`, *replay* manual | Reintentos acotados; pausar el consumo ante tasa de error alta (no implementado) | Métrica `orders_dlt_total` |
 | 404 por error de despliegue interpretado como "no existe" | Rechazos masivos incorrectos | Solo 404 con `code` del contrato es negocio | Test de adaptador con 404 sin cuerpo |
 | Cambio de tasas fiscales | Regresión en cálculos | Tabla de impuestos aislada + test parametrizado de toda la matriz | Suite unitaria |
 
@@ -605,19 +618,20 @@ Así los fallos transitorios y definitivos se pueden demostrar con Docker Compos
 
 ## 12. Plan de implementación incremental
 
-Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y con pruebas en verde.
-**Lo opcional va al final** y solo si el alcance obligatorio está completo.
+Plan original y estado final. Cada fase dejó el repositorio compilando y con pruebas en verde.
 
-| Fase | Pasos | Verificación al cerrar la fase |
+| Fase | Contenido | Estado |
 |---|---|---|
-| **0. Fundaciones** | Esta propuesta · ADR-001 y ADR-002 · contratos (OpenAPI, JSON Schema, error, DLT) · plan de liderazgo técnico | Los contratos son válidos y los ejemplos validan |
-| **1. Servicios satélite** | `products-api`: dominio, repositorio y semilla → operación Huma y errores → exportación de OpenAPI (idéntica al contrato acordado) → health, apagado controlado, Dockerfile. `clients-api`: módulo, servicio y repositorio → controller, validación y filtro → exportación de OpenAPI → health, Dockerfile. Docker Compose con Kafka (KRaft), MongoDB, tópicos y ambas APIs | `go test`, `npm test`, `curl` a ambas APIs dentro de Compose |
-| **2. Dominio de `order-processor`** | Scaffold Spring Boot + regla ArchUnit → validación → cálculo → elegibilidad → caso de uso con puertos y *fakes* | JUnit y ArchUnit en verde, sin infraestructura |
-| **3. Adaptadores (slice vertical)** | HTTP con timeouts y reintentos → MongoDB con escritura condicional → Kafka (listener, publisher, DLT) → E2E happy path y rechazo → `order-processor` en Compose + script para publicar un evento de ejemplo | Testcontainers en verde; flujo manual de punta a punta en Compose |
-| **4. Robustez y cierre** | E2E de duplicado, conflicto y obsoleto → E2E de fallos (transitorio, definitivo, reanudación `PENDING`) → logs estructurados con MDC y transiciones → gauge y alerta de `PENDING` → CI (build, tests, lint, contratos, gitleaks) → README, notas de implementación y uso de IA | Suite completa en verde; CI en verde |
-| **5. Opcionales** (en orden) | Relay de `PENDING` → métricas con Micrometer → validación de respuestas contra OpenAPI en los proveedores → `GET /orders/{orderId}` + Flutter → caché de productos con TTL → prueba de carga | Cada una con su propia prueba |
+| 0. Fundaciones | Propuesta, ADRs, contratos (OpenAPI, JSON Schema, error, DLT), plan de liderazgo | Hecha |
+| 1. Servicios satélite | `products-api`, `clients-api`, Compose con Kafka (KRaft) y MongoDB | Hecha |
+| 2. Dominio de `order-processor` | Validación, cálculo, elegibilidad, caso de uso con puertos, ArchUnit | Hecha |
+| 3. Adaptadores | HTTP con reintentos, MongoDB con escritura condicional, Kafka y DLT, E2E con Testcontainers | Hecha |
+| 4. Robustez y cierre | E2E de duplicado, conflicto, obsoleto y fallos; logs con transiciones; gauge y alerta de `PENDING`; CI | Hecha (E2E con MongoDB detenido y proceso muerto pendientes) |
+| 5. Opcionales | Métricas Micrometer, caché de productos con TTL, `GET /orders/{orderId}`, prueba de carga | Hechos. **No hechos:** *relay* de `PENDING`, Flutter |
 
----
+**Entrega local.** `./run.sh up | staging | production` construye el código commiteado, despliega con `compose up --wait`
+y ejecuta un *smoke test* no funcional; `./run.sh e2e` y `./run.sh load` son QA y nunca corren contra production. No
+hay marcas de promoción ni *rollback* automático ([ADR-005](adr/005-simplified-local-delivery.md)).
 
 ## Anexo A — Modelo persistido (colección `orders`)
 
@@ -645,8 +659,7 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
                                            // que no reemplazó el resultado vigente (§6)
   "receivedAt": "2026-09-18T15:42:10.512Z",
   "processedAt": "2026-09-18T15:42:10.947Z",
-  "trace": { "correlationId": "…", "topic": "orders.created.v1", "partition": 1, "offset": 4521,
-             "externalAttempts": 3 },
+  "trace": { "correlationId": "…", "topic": "orders.created.v1", "partition": 1, "offset": 4521 },
   "publication": {
     "status": "PUBLISHED",                 // PENDING | PUBLISHED | NOT_REQUIRED (TECHNICAL_FAILURE)
     "eventId": "7b1e…",                    // id del evento de salida, fijo para republicaciones
@@ -656,18 +669,12 @@ Cada paso es un commit (o un PR pequeño) que deja el repositorio compilando y c
 }
 ```
 
-**Índices**
+**Índices** (`OrderIndexes`): solo `_id` (implícito, único; base de la idempotencia) y un índice parcial
+`{ "publication.status": 1, processedAt: 1 }` con `partialFilterExpression: { "publication.status": "PENDING" }`, que
+usa el gauge de publicaciones pendientes. Los índices por `eventId`, estado y cliente de la propuesta inicial se
+descartaron: ninguna consulta los usa.
 
-| Índice | Uso |
-|---|---|
-| `_id` (implícito, único) | Unicidad por pedido; base de la idempotencia |
-| `{ eventId: 1 }` | Diagnóstico: buscar por el evento recibido |
-| `{ status: 1, processedAt: -1 }` | Consultas operativas por estado |
-| `{ "client.clientId": 1, processedAt: -1 }` | Historial por distribuidor |
-| `{ "publication.status": 1, processedAt: 1 }` con `partialFilterExpression: { "publication.status": "PENDING" }` | Gauge y alerta de publicaciones pendientes; *relay* opcional |
-
-Los índices se crean al arrancar mediante un inicializador idempotente (`createIndex` no falla si ya existe).
-`schemaVersion` permite leer documentos antiguos y migrar de forma perezosa cuando cambie el esquema.
+Los índices se crean al arrancar de forma idempotente. `schemaVersion` permite leer documentos antiguos y migrar de forma perezosa cuando cambie el esquema.
 
 ---
 
@@ -683,22 +690,17 @@ línea con `event` explícito:
 
 Nunca se registran payloads completos, nombres de clientes ni *stack traces* en la DLT.
 
-**Métricas propuestas** (Micrometer → Prometheus):
+**Métricas** (Micrometer → `GET /prometheus`; nombres en `MetricNames`; etiquetas de baja cardinalidad, nunca ids):
 
-| Métrica | Tipo | Etiquetas | Para qué |
-|---|---|---|---|
-| `orders_processed_total` | counter | `status`, `market` | Éxito y rechazo |
-| `orders_rejected_total` | counter | `reason` | Por qué se rechaza |
-| `orders_duplicates_total` | counter | `type` = `same_event`, `stale`, `version_conflict` | Duplicados y desorden |
-| `external_call_retries_total` | counter | `target`, `cause` | Salud de las APIs |
-| `external_call_duration` | timer | `target`, `outcome` | Latencia de dependencias |
-| `orders_dlt_total` | counter | `category` | Volumen y tipo de fallos |
-| `order_processing_duration` | timer | `status` | Latencia del worker |
-| `order_end_to_end_lag` | timer | — | `processedAt − occurredAt` |
-| `orders_publication_pending` | gauge | — | Pedidos persistidos sin publicar. **Obligatoria**, con alerta si alguno supera 60 s |
-| `infra_retries_total` | counter | `resource` = `mongodb`, `kafka` | Particiones bloqueadas por infraestructura |
-| `orders_null_key_total` | counter | — | Productores que publican sin clave |
-| `kafka_consumer_lag` | gauge | `partition` | Atascos o bloqueos de partición |
+| Métrica | Etiquetas | Estado |
+|---|---|---|
+| `orders_processed_total` | `status` (`approved`, `rejected`, `technical_failure`) | Implementada |
+| `orders_duplicates_total` | `type` (`duplicate`, `stale`, `version_conflict`) | Implementada |
+| `orders_dlt_total` | `category` | Implementada |
+| `order_processing_duration` | `status` | Implementada |
+| `orders_product_cache_requests_total` | `result` (`hit`, `miss`) | Implementada |
+| `orders_publication_pending` (gauge) | — | Implementada; alerta `OrdersPublicationPending` (> 0 con antigüedad > 60 s) y `OrdersPublicationPendingUnknown` en `infra/observability/alerts.yml` |
+| `orders_rejected_total`, `external_call_*`, `infra_retries_total`, `orders_null_key_total`, `order_end_to_end_lag`, `kafka_consumer_lag` | — | No implementadas (los reintentos HTTP y la clave nula quedan en logs: `EXTERNAL_RETRY`, `NULL_KEY`) |
 
 **Cómo investigar un pedido que "se envió" pero no aparece aprobado ni rechazado**
 
@@ -707,7 +709,8 @@ Nunca se registran payloads completos, nombres de clientes ni *stack traces* en 
 2. **¿Está atascado?** Revisar el *lag* del grupo en la partición de esa clave. Lag creciente con reintentos de
    infraestructura en los logs indica partición bloqueada por MongoDB o Kafka.
 3. **¿Fue a la DLT?** Filtrar `orders.processing.dlt` por `x-order-id` / `x-event-id`. La categoría explica por qué:
-   `VALIDATION_ERROR` (no se persiste por diseño), `VERSION_CONFLICT`, `EXTERNAL_*`.
+   `VALIDATION_ERROR` (no se persiste por diseño), `VERSION_CONFLICT`, `EXTERNAL_*`. Para un pedido ya persistido,
+   `GET /orders/{orderId}` devuelve su estado sin tocar MongoDB a mano.
 4. **¿Qué dice MongoDB?** Consultar `orders` por `_id`: `TECHNICAL_FAILURE` (ver `reason`), `publication.status =
    PENDING` (persistido sin publicar), o un `eventVersion` mayor que el enviado (el evento era obsoleto).
 5. **¿Qué dicen los logs?** Filtrar por `orderId` / `eventId`: la última transición registrada indica dónde se detuvo.
@@ -718,54 +721,35 @@ Nunca se registran payloads completos, nombres de clientes ni *stack traces* en 
 ## Anexo C — Patrones de arquitectura y de diseño
 
 Un patrón se aplica solo si resuelve un problema concreto de este alcance. Para cada uno se indica dónde se usa o
-por qué **no** se usa: el descarte justificado es tan importante como la adopción.
+por qué **no** se usa.
 
 ### C.1 Patrones de arquitectura
 
 | Patrón | ¿Se aplica? | Dónde y cómo | Justificación |
 |---|---|---|---|
-| **Orientada a eventos (Event-Driven)** | **Sí** | Entrada (`orders.created.v1`) y salida (`orders.processed.v1`, `orders.processing.dlt`) por Kafka. Estilos: *event notification* y *event-carried state transfer* (el evento de salida lleva estado y totales, así los consumidores no consultan a `order-processor`). | Desacopla en el tiempo al productor de pedidos, al procesador y a los consumidores aguas abajo; absorbe picos; permite *replay*. **No** es *event sourcing*: el estado es el documento del pedido, no un log de eventos. |
-| **Microservicios** | **Sí, con matices** | Tres servicios con despliegue independiente, dueños de sus datos y de su contrato (*database per service*). | Ownership por equipo y stack. **Matiz aceptado:** `order-processor` tiene acoplamiento temporal síncrono con las dos APIs (si caen, el pedido termina en `TECHNICAL_FAILURE`). Se elige así para decidir con datos frescos de elegibilidad y se mitiga con reintentos y *replay*. Evolución: caché con TTL o réplica local alimentada por eventos de catálogo. |
-| **Hexagonal (puertos y adaptadores)** | **Sí, solo en `order-processor`** | Dominio puro, casos de uso con puertos, adaptadores de Kafka, HTTP y MongoDB (§4). Lo garantiza una regla ArchUnit. | Ahí viven las reglas de negocio y la consistencia, que deben probarse sin infraestructura. |
-| **En capas (N-Tier)** | **Sí, en los satélites** | Go: operación HTTP → servicio → repositorio. NestJS: controller → service → repository. | Para un servicio de consulta, tres capas dan separación suficiente. La hexagonal completa sería sobreingeniería. |
-| **Monolítica** | No | — | El enunciado exige tres componentes en tres stacks. **Monorepo no es monolito:** un repositorio con tres unidades de despliegue independientes. |
-| **CQRS** | No | Escritura y lectura (`GET /orders/{id}` opcional) usan el mismo documento. | No hay consultas que requieran un modelo distinto. Se adoptaría para reportes o búsquedas por cliente: una proyección de lectura alimentada por `orders.processed.v1`. |
-| **Serverless (FaaS)** | No | — | El consumidor de Kafka es de larga vida, mantiene orden por partición y gestiona offsets. Los *cold starts* y los límites de ejecución no encajan, y el entorno es local con Docker. |
+| **Orientada a eventos** | **Sí** | Entrada `orders.created.v1`; salida `orders.processed.v1` y `orders.processing.dlt` (Kafka). El evento de salida lleva estado y totales (*event-carried state transfer*). | Desacopla productor, procesador y consumidores; absorbe picos; permite *replay*. **No** es *event sourcing*: el estado es el documento del pedido. |
+| **Microservicios** | **Sí, con matices** | Tres servicios con despliegue independiente y contrato propio; solo `order-processor` tiene base de datos. | `order-processor` depende de forma síncrona de las dos APIs (si caen, el pedido termina en `TECHNICAL_FAILURE`); se mitiga con reintentos, *replay* y la caché de productos con TTL. |
+| **Hexagonal** | **Sí, solo en `order-processor`** | `domain` puro, `application` con puertos, `infrastructure` con Kafka, HTTP, MongoDB, web y observabilidad (§4). `ArchitectureTest` (ArchUnit) lo hace cumplir. | Ahí viven las reglas de negocio y la consistencia, que deben probarse sin infraestructura. |
+| **En capas** | **Sí, en los satélites** | Go: `httpapi` → `product.Service` → `storage/memory`. NestJS: controller → service → repository. | Servicios de consulta: tres capas bastan. |
+| **Monolítica, CQRS, Serverless** | No | `GET /orders/{orderId}` lee el mismo documento que escribe el consumidor. | El enunciado pide tres componentes; no hay un modelo de lectura distinto; el consumidor Kafka es de larga vida y mantiene orden por partición. |
 
-**Patrones de integración y resiliencia que el diseño sí usa** (no figuran en la lista, pero son los que deciden la
-corrección):
+**Patrones de integración y resiliencia usados:** Transactional Outbox embebido (§7, ADR-002) · Idempotent Consumer y
+escritura condicional por versión (§6) · Dead Letter Channel (§5, `DltContract`) · Retry con backoff y jitter, *timeout*
+y *deadline* (§5) · Bulkhead por semáforo (ADR-001) · Competing Consumers por clave (ADR-001) · Anti-Corruption Layer
+(mapeos en los bordes) · Correlation Identifier (`X-Correlation-Id`, MDC) · Health Check.
 
-| Patrón | Dónde |
-|---|---|
-| Transactional Outbox (embebido en el documento) | §7, ADR-002 |
-| Idempotent Consumer | §6 |
-| Concurrencia optimista / escritura condicional por versión | §6 |
-| Dead Letter Channel | §5, `contracts/README.md` |
-| Retry con backoff exponencial y jitter; Timeout y *deadline* | §5 |
-| Bulkhead (semáforo de llamadas por pedido) | §5, ADR-001 |
-| Competing Consumers con particionado por clave | ADR-001 |
-| Anti-Corruption Layer (mapeos explícitos en los bordes) | §3, §4 |
-| Correlation Identifier (`X-Correlation-Id`, MDC) | Anexo B |
-| *Contract-first* en la Fase 0; *code-first* con detección de deriva desde la Fase 1 | §8, ADR-003 |
-| Health Check y apagado controlado | §3, §10 |
-
-**Descartados de forma explícita:** Saga (no hay transacción distribuida de varios pasos con compensación: un solo
-servicio escribe), Circuit Breaker (§11), Event Sourcing, API Gateway y Service Mesh (fuera de alcance local).
+**Descartados:** Saga (un solo servicio escribe), Circuit Breaker (§11), Event Sourcing, API Gateway y Service Mesh.
 
 ### C.2 Patrones de diseño
 
-| Patrón | ¿Se aplica? | Dónde | Justificación |
+| Patrón | ¿Se aplica? | Dónde (clases reales) | Justificación |
 |---|---|---|---|
-| **Repository** | **Sí** | `OrderRepositoryPort` (MongoDB), `Repository` de productos (Go), `ClientsRepository` (NestJS) | El negocio no sabe si los datos vienen de MongoDB o de memoria; en los satélites permite reemplazar la semilla por una base de datos sin tocar handlers. |
-| **Data Mapper** | **Sí** (sobre documentos, no tablas) | Mapeos dominio ↔ `OrderDocument` ↔ mensajes y DTOs | El dominio no conoce BSON, JSON ni DTOs externos (§4); cada lado evoluciona por separado. |
-| **Unit of Work** | **No** | — | Cada operación escribe **un solo documento**, y su atomicidad la da MongoDB. Haría falta si el outbox pasara a una colección separada (evolución en ADR-002). |
-| **Adapter** | **Sí** | Todos los adaptadores de la hexagonal (`RestClient` → `ProductCatalogPort`, Kafka → `ProcessOrderUseCase`, etc.) | Es el núcleo del estilo hexagonal. |
-| **Facade** | **Sí, implícito** | `ProcessOrderUseCase` es la única puerta de entrada a la aplicación; el listener de Kafka solo la invoca | Oculta la orquestación (validar, enriquecer, decidir, persistir, publicar) tras una operación. |
-| **Decorator** | **Sí** | En `infrastructure/http`, `RetryingProductCatalog` envuelve **solo al adaptador HTTP** (`HttpProductCatalog`), no al puerto de aplicación. Clasifica con excepciones propias de esa capa (que transportan `retryAfter`), así el puerto no expone conceptos HTTP y se respeta §5 ("reintentos solo en el adaptador HTTP"). Composición de dentro hacia fuera: llamada HTTP → reintentos → métricas. El *fan-out* paralelo, el semáforo y el *deadline* de 10 s viven en la capa de aplicación (`ProcessOrderService`, solo con `java.util.concurrent`), que llama al puerto una vez por producto (§4, §5, ADR-001). *Middleware* de Go (correlación, *recover*, logging) envuelve `http.Handler`. Interceptores de NestJS. | Añade comportamiento transversal sin tocar el adaptador ni el dominio, y cada pieza se prueba aislada. |
-| **Proxy** | Solo si se implementa la caché opcional | Proxy de caché con TTL sobre `ProductCatalogPort` | Hoy no hay caché; ver §12 (opcionales). |
-| **Singleton** | No como patrón manual | Los *beans* de Spring y los *providers* de NestJS tienen ámbito singleton gestionado por el contenedor de inyección | Se evita el singleton GoF con estado global mutable: acopla y dificulta las pruebas. |
-| **Factory Method** | No | Se usan **factorías estáticas** en *value objects* (`Money.of`, `Market.from`) que validan invariantes | No hay jerarquías cuyo tipo concreto deba decidir una subclase; se nombra honestamente lo que se usa. |
-| **Builder** | Solo en pruebas | *Test data builders* de pedidos y eventos | En producción, *records* inmutables con constructor canónico bastan. |
-| **Strategy** | **Parcial** | Elegibilidad: lista ordenada de `EligibilityRule` (cliente existe, activo, mismo mercado, productos…). Cada regla es intercambiable y el orden fija la precedencia (S17). | **Impuestos no usan Strategy:** son una tabla de datos (mercado × categoría). Una clase por mercado sería una abstracción sin variación de comportamiento. |
-| **Observer** | A nivel de arquitectura | Publicación y suscripción mediante Kafka | No hay un bus de eventos interno: no existe una necesidad en el código que lo justifique. |
-| **Command** | Ligero | `ProcessOrderCommand`: objeto inmutable de entrada al caso de uso | Sin *undo* ni colas internas; la cola real es Kafka. |
+| **Port / Adapter** | Sí | Puertos en `application/port` (`ProcessOrderUseCase`, `GetOrderUseCase`, `OrderEnrichmentPort`, `OrderRepositoryPort`, `ResultPublisherPort`, `ProcessingMetrics`, `DecisionObserver`, `IdGeneratorPort`); adaptadores `HttpEnrichmentAdapter`, `MongoOrderRepository`, `KafkaResultPublisher`, `OrderCreatedListener`, `MicrometerProcessingMetrics`, `DecisionLogger`. | El caso de uso no conoce HTTP, Kafka, MongoDB ni Micrometer. |
+| **Repository / Data Mapper** | Sí | `OrderRepositoryPort` + `MongoOrderRepository` + `OrderDocumentMapper`; `Repository` de productos (Go); `ClientsRepository` (NestJS). | El dominio no conoce BSON ni DTOs; cada lado evoluciona por separado. |
+| **Policy (reglas puras)** | Sí | `EligibilityPolicy` (precedencia fija, S17), `TaxPolicy` (tabla mercado × categoría), `DiscountPolicy`, `LinePricer`, `OrderPricer`, `ReceivedEventClassifier` (duplicado, obsoleto, conflicto). | Funciones puras del dominio, probadas sin infraestructura. Los impuestos son datos, no una clase por mercado. |
+| **Cache-aside tras una interfaz** | Sí | `ProductCache` (`CaffeineProductCache`, TTL 60 s; `PASS_THROUGH` si está desactivada) usada por `HttpEnrichmentAdapter` con un *loader*. | Menos llamadas a `products-api`; cambiar a un caché compartido es otro bean. Solo guarda respuestas correctas. |
+| **Objeto de valor / mensaje de traza** | Sí | `MessageTrace` (topic, partición, offset, `correlationId`) viaja explícito; `OrderDraft` → `OrderValidator` → `Order`; `DltContract` (cabeceras de la DLT); `ProcessingOutcome`, `SaveOutcome` (tipos sellados). | Evita estado oculto (MDC) y resultados por excepción. |
+| **Observer (puertos de observación)** | Sí | `DecisionObserver` (log de `DECIDED`) y `ProcessingMetrics` (contadores) los invoca `ProcessOrderService`. | Permite registrar y medir sin que `application` use *logger* ni Micrometer. |
+| **Middleware / interceptor** | Sí | Correlación, *recover*, logging y límite de tasa en Go y NestJS; `SecurityHeadersFilter` en Spring. | Comportamiento transversal sin tocar el dominio. |
+| **Facade** | Implícito | `ProcessOrderUseCase` es la única puerta de entrada de la aplicación. | Oculta validar → enriquecer → decidir → persistir → publicar. |
+| **Singleton, Builder, Command, Factory Method, Unit of Work, Proxy/Decorator de reintentos** | No | — | Singleton lo gestiona el contenedor; no hay jerarquías que justifiquen Factory Method ni Builder; no hay *undo* (Command); cada operación escribe un solo documento (Unit of Work). Los reintentos HTTP no son un decorador de un puerto: los hace `ApiCaller` dentro del adaptador. |
