@@ -24,7 +24,7 @@ import org.springframework.kafka.annotation.KafkaListener;
  */
 public class OrderCreatedListener {
 
-    static final String CONTAINER_FACTORY = "orderCreatedContainerFactory";
+    public static final String CONTAINER_FACTORY = "orderCreatedContainerFactory";
     private static final Logger LOG = LoggerFactory.getLogger(OrderCreatedListener.class);
     private static final int FIRST_ATTEMPT = 1;
 

@@ -218,6 +218,18 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
 | `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y comprueba la configuración de los contenedores en marcha; si no, hace *rollback*). En dev y staging, `./run.sh e2e` verifica que el comportamiento coincide con lo configurado. Con un valor distinto de `true`/`false` el servicio no arranca |
+| `order-processor` | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` | Brokers de Kafka |
+| `order-processor` | `KAFKA_GROUP_ID` | `order-processor` | *Consumer group* de `orders.created.v1` |
+| `order-processor` | `KAFKA_CONCURRENCY` | `3` | Hilos del listener (1–32); igual al número de particiones |
+| `order-processor` | `MONGODB_URI` | `mongodb://mongodb:27017/?replicaSet=rs0` | MongoDB (*replica set*: `w: majority`). Puede llevar credenciales: no se escribe en logs ni en errores |
+| `order-processor` | `MONGODB_DATABASE` | `orders` | Base de datos; la colección es `orders` |
+| `order-processor` | `CLIENTS_API_URL`, `PRODUCTS_API_URL` | `http://clients-api:8082`, `http://products-api:8081` | URL base de las APIs internas (http o https) |
+| `order-processor` | `HTTP_CONNECT_TIMEOUT`, `HTTP_READ_TIMEOUT` | `500ms`, `1500ms` | Timeouts de las llamadas a las APIs |
+| `order-processor` | `HTTP_MAX_ATTEMPTS`, `HTTP_RETRY_AFTER_CAP` | `3`, `2s` | Intentos por llamada (1–5) y tope de la espera por `Retry-After` |
+| `order-processor` | `ORDER_HTTP_BUDGET` | `10s` | Presupuesto duro de todas las llamadas HTTP de un pedido |
+| `order-processor` | `MAX_CONCURRENT_PRODUCT_CALLS` | `8` | Llamadas simultáneas a `products-api` por pedido (1–64) |
+
+Los demás límites de `order-processor` (`order-processor.kafka.*`: `max-poll-records` 3, `max-poll-interval` 5 min, timeouts del productor, *backoff* de infraestructura de 30 s; `order-processor.mongodb.*`: timeouts de 2/3/5 s) son propiedades de Spring con esos valores por defecto, validadas al arrancar; se cambian con las propiedades de Spring (por ejemplo `--order-processor.kafka.max-poll-records=…` o su variable de entorno equivalente).
 
 ### Probar las APIs
 
@@ -292,7 +304,8 @@ npm test              # unitarias
 npm run test:e2e      # endpoint y cabeceras de seguridad con Supertest
 
 # order-processor (Java 21, Spring Boot 3.5)
-cd order-processor && ./mvnw -C verify      # Windows: mvnw.cmd -C verify; -C = checksums estrictos
+cd order-processor && ./mvnw -C verify      # Windows: mvnw.cmd -C verify; -C = checksums estrictos.
+                                            # Las clases *IT (Testcontainers: Kafka, MongoDB) necesitan Docker; `./run.sh test` las omite (-DskipITs)
 
 # despliegue completo
 docker compose up -d --build --wait && sh scripts/smoke-test.sh

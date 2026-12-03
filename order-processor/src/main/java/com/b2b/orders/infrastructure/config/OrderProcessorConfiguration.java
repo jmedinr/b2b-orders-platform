@@ -1,0 +1,113 @@
+package com.b2b.orders.infrastructure.config;
+
+import com.b2b.orders.application.port.in.ProcessOrderUseCase;
+import com.b2b.orders.application.port.out.IdGeneratorPort;
+import com.b2b.orders.application.port.out.OrderEnrichmentPort;
+import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import com.b2b.orders.application.port.out.ResultPublisherPort;
+import com.b2b.orders.application.service.ProcessOrderService;
+import com.b2b.orders.domain.eligibility.EligibilityPolicy;
+import com.b2b.orders.domain.idempotency.ReceivedEventClassifier;
+import com.b2b.orders.domain.pricing.DiscountPolicy;
+import com.b2b.orders.domain.pricing.LinePricer;
+import com.b2b.orders.domain.pricing.OrderPricer;
+import com.b2b.orders.domain.pricing.TaxPolicy;
+import com.b2b.orders.domain.validation.OrderValidator;
+import com.b2b.orders.infrastructure.http.ExternalApiProperties;
+import com.b2b.orders.infrastructure.http.HttpEnrichmentAdapter;
+import com.b2b.orders.infrastructure.kafka.KafkaInfrastructure;
+import com.b2b.orders.infrastructure.kafka.OrderCreatedListener;
+import com.b2b.orders.infrastructure.kafka.OrderKafkaProperties;
+import com.b2b.orders.infrastructure.persistence.MongoClientFactory;
+import com.b2b.orders.infrastructure.persistence.MongoOrderRepository;
+import com.b2b.orders.infrastructure.persistence.MongoProperties;
+import com.b2b.orders.infrastructure.persistence.OrderIndexes;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoCollection;
+import java.time.Clock;
+import java.util.UUID;
+import org.bson.Document;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.annotation.EnableKafka;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+
+/**
+ * The only place that knows every piece: it builds the domain and the use case, one adapter per port, and hands each
+ * adapter its own validated properties. A property that does not validate stops the start-up (fail fast).
+ */
+@Configuration
+@EnableKafka
+@EnableConfigurationProperties({ExternalApiProperties.class, MongoProperties.class, OrderKafkaProperties.class})
+public class OrderProcessorConfiguration {
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    IdGeneratorPort idGenerator() {
+        return () -> UUID.randomUUID().toString();
+    }
+
+    @Bean
+    ProcessOrderUseCase processOrderUseCase(OrderEnrichmentPort enrichment, OrderRepositoryPort repository,
+            ResultPublisherPort publisher, IdGeneratorPort ids, Clock clock) {
+        return new ProcessOrderService(new OrderValidator(), new ReceivedEventClassifier(), new EligibilityPolicy(),
+                new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), enrichment, repository,
+                publisher, ids, clock);
+    }
+
+    @Bean(destroyMethod = "close")
+    HttpEnrichmentAdapter orderEnrichment(ExternalApiProperties properties) {
+        return new HttpEnrichmentAdapter(properties);
+    }
+
+    @Bean(destroyMethod = "close")
+    MongoClient mongoClient(MongoProperties properties) {
+        return MongoClientFactory.create(properties);
+    }
+
+    @Bean
+    MongoCollection<Document> ordersCollection(MongoClient client, MongoProperties properties,
+            @Value("${order-processor.mongodb.ensure-indexes:true}") boolean ensureIndexes) {
+        MongoCollection<Document> orders =
+                client.getDatabase(properties.database()).getCollection(properties.collection());
+        if (ensureIndexes) {
+            OrderIndexes.ensure(orders);
+        }
+        return orders;
+    }
+
+    @Bean
+    OrderRepositoryPort orderRepository(MongoCollection<Document> orders, Clock clock) {
+        return new MongoOrderRepository(orders, clock);
+    }
+
+    @Bean
+    KafkaTemplate<String, byte[]> orderKafkaTemplate(OrderKafkaProperties properties) {
+        return KafkaInfrastructure.template(properties);
+    }
+
+    @Bean
+    ResultPublisherPort resultPublisher(KafkaTemplate<String, byte[]> template, OrderKafkaProperties properties) {
+        return KafkaInfrastructure.resultPublisher(template, properties);
+    }
+
+    @Bean(name = OrderCreatedListener.CONTAINER_FACTORY)
+    ConcurrentKafkaListenerContainerFactory<byte[], byte[]> orderCreatedContainerFactory(
+            OrderKafkaProperties properties, KafkaTemplate<String, byte[]> template, IdGeneratorPort ids,
+            Clock clock) {
+        return KafkaInfrastructure.containerFactory(properties, template, ids, clock);
+    }
+
+    @Bean
+    OrderCreatedListener orderCreatedListener(ProcessOrderUseCase useCase, KafkaTemplate<String, byte[]> template,
+            OrderKafkaProperties properties, IdGeneratorPort ids, Clock clock) {
+        return KafkaInfrastructure.listener(useCase, template, properties, ids, clock);
+    }
+}
