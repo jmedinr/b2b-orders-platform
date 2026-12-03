@@ -64,6 +64,17 @@ class ArchitectureTest {
                     .callMethodWhere(AMBIENT_TIME_OR_RANDOMNESS);
 
     @ArchTest
+    static final ArchRule adapters_do_not_depend_on_each_other_nor_on_config =
+            slices().matching("com.b2b.orders.infrastructure.(*)..")
+                    .namingSlices("adapter $1")
+                    .should().notDependOnEachOther()
+                    .ignoreDependency(
+                            DescribedPredicate.alwaysTrue(),
+                            com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage(
+                                    "com.b2b.orders.infrastructure.config.."))
+                    .because("each adapter implements one port; only the config package wires them together");
+
+    @ArchTest
     static final ArchRule layers_are_free_of_cycles =
             slices().matching("com.b2b.orders.(*)..").should().beFreeOfCycles();
 
