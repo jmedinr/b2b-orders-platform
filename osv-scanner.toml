@@ -6,31 +6,31 @@
 # effectiveUntil is the current spelling of the expiry key (verified with osv-scanner v2.7.1: an expired date makes
 # the advisories reappear).
 
-# glob and minimatch: development and QA tooling only (clients-api's Jest/@nestjs/cli and the e2e suite's Jest, via
-# test-exclude). They run on trusted input: the glob patterns are controlled by the repository, never by requests,
-# so the pattern-complexity (ReDoS) advisories are not reachable. The e2e image installs with `--omit=dev` and the
-# runtime images do not contain them (`npm audit --omit=dev` is clean). The fixes require major versions that
-# the upstream packages do not accept yet. Dependabot will bring the upstream updates.
+# glob and minimatch: development and QA tooling only. clients-api (Jest, @nestjs/cli) and the e2e suite (Jest, via
+# test-exclude) use them to match repository-controlled patterns, never request input, so the ReDoS advisories are
+# not reachable. The QA test-runner image (e2e/Dockerfile) does include Jest, hence these packages; the service
+# images do not. Checked 2026-12-03: `npm audit fix` without --force changes nothing; the fixes need majors
+# (jest 30, @nestjs/cli 12). Re-evaluate at expiry.
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev/QA tooling only, via @nestjs/cli, test-exclude and Jest); patterns are repo-controlled, no untrusted input; not in any runtime image; fix needs upstream update"
+reason = "glob (dev/QA tooling only, via @nestjs/cli, test-exclude and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix needs upstream update"
 
 [[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev/QA tooling only, via @nestjs/cli and Jest); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires glob 14 (major), upstream pin"
+reason = "glob (dev/QA tooling only, via @nestjs/cli and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix requires glob 14 (major), upstream pin"
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires minimatch 11 (major)"
+reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires minimatch 11 (major)"
+reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
 
 # spring-webmvc 6.2.19 (order-processor): the fixes exist only in 7.x (Spring Boot 4), which the challenge excludes
 # (Boot 3.x is a constraint). Not reachable: the web layer only serves the actuator /health endpoint; there is no

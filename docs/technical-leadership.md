@@ -68,11 +68,11 @@ Todos en [`contracts/`](../contracts/README.md):
 | Pruebas | Unitarias + Testcontainers | `go test -race` | Jest + Supertest | Ejemplos validan |
 | Compatibilidad | — | — | — | `oasdiff breaking --fail-on ERR` contra `main` + caso canario que debe fallar |
 | Deriva de contrato | — | OpenAPI regenerada = commiteada | OpenAPI regenerada = commiteada | `git diff --exit-code contracts/openapi/` |
-| SCA (dependencias) | `dependency-check` (transitivas) | `govulncheck` | `npm audit --omit=dev` | — |
-| Seguridad transversal | `gitleaks` (secretos), `osv-scanner`, SAST (Semgrep o CodeQL), `trivy image`, `hadolint` y política de contenedores (`jq` sobre `docker compose config`), `actionlint` + `zizmor` sobre los workflows | | | Invariantes de seguridad de los esquemas |
+| SCA (dependencias) | `osv-scanner` (transitivas) | `govulncheck` | `npm audit --omit=dev` | — |
+| Seguridad transversal | `gitleaks` (secretos), `osv-scanner`, SAST (Semgrep o CodeQL), `hadolint` y política de contenedores (`jq` sobre `docker compose config`), `actionlint` + `zizmor` sobre los workflows | | | Invariantes de seguridad de los esquemas |
 
 Los controles de seguridad siguen el [modelo de amenazas](requirements-and-threat-model.md) (RS-05, RS-09, RS-11,
-RS-17, RS-18b, RS-18c, RS-18f, RS-18g, RS-18i). Fallan con hallazgos de severidad Crítica o Alta que tengan corrección disponible. Las excepciones
+RS-17). Fallan con hallazgos de severidad Crítica o Alta que tengan corrección disponible. Las excepciones
 se registran con fecha de revisión.
 
 Un pipeline por servicio, disparado por cambios en su carpeta (o en `contracts/`), para que el CI sea rápido. Build,

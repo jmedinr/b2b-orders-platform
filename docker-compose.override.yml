@@ -1,10 +1,16 @@
 # Development-only additions, loaded automatically by `docker compose up` when no -f option is given.
 # Automated deployments (scripts/deploy.sh) use `-f docker-compose.yml` only, so these host ports never exist
 # there: Kafka and MongoDB have no authentication and must not be reachable from the host (RS-10, T-13, T-22).
+# The data network is internal (no published ports), so in development both also join a regular network.
+networks:
+  host-access:
+
 services:
   kafka:
+    networks: [data, host-access]
     ports:
       - "127.0.0.1:${KAFKA_HOST_PORT:-9094}:9094"
   mongodb:
+    networks: [data, host-access]
     ports:
       - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"

@@ -54,7 +54,7 @@ cd b2b-orders-platform
 | `infra/kafka/` | Imagen de provisión de tópicos (`kafka-init`) |
 | `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
 | `scripts/smoke-test.sh` | Verificación no funcional de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
-| `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *rollback* automático y, en production, la comprobación de que la simulación de fallos está apagada (lo invoca `run.sh`) |
+| `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *smoke test* y, en production, la simulación de fallos forzada a apagada (lo invoca `run.sh`) |
 | `e2e/` | Suite QA *end-to-end* (TypeScript, Jest), separada del despliegue: se ejecuta con `./run.sh e2e` ([QA end-to-end](#qa-end-to-end)) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
 | `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
@@ -214,7 +214,7 @@ git y por los contextos de build de Docker). Ningún valor es sensible.
 | `PRODUCTS_API_HOST_PORT` | `28081` | Puerto de `products-api` en el host (desarrollo; staging y production los fija `deploy.sh`) |
 | `CLIENTS_API_HOST_PORT` | `28082` | Puerto de `clients-api` en el host (desarrollo) |
 | `ORDER_PROCESSOR_HOST_PORT` | `28080` | Puerto de `order-processor` en el host (desarrollo) |
-| `PRODUCTS_API_IMAGE`, `CLIENTS_API_IMAGE`, `ORDER_PROCESSOR_IMAGE`, `KAFKA_INIT_IMAGE` | imagen local `b2b-orders/<servicio>:${APP_VERSION}` | Imagen a desplegar. `scripts/deploy.sh` exige `b2b-orders/<servicio>:[staging-verified-]<versión>` o una imagen fijada por *digest* (`…@sha256:…`); nunca `latest` |
+| `PRODUCTS_API_IMAGE`, `CLIENTS_API_IMAGE`, `ORDER_PROCESSOR_IMAGE`, `KAFKA_INIT_IMAGE` | imagen local `b2b-orders/<servicio>:${APP_VERSION}` | Imagen a desplegar. `scripts/deploy.sh` las exige definidas (`run.sh` las construye) |
 
 Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido impide arrancar):
 
@@ -222,7 +222,7 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 |---|---|---|---|
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
-| `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y comprueba la configuración de los contenedores en marcha; si no, hace *rollback*). En dev y staging, `./run.sh e2e` verifica que el comportamiento coincide con lo configurado. Con un valor distinto de `true`/`false` el servicio no arranca |
+| `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza). En dev y staging, `./run.sh e2e` verifica que el comportamiento coincide con lo configurado. Con un valor distinto de `true`/`false` el servicio no arranca |
 | `order-processor` | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` | Brokers de Kafka |
 | `order-processor` | `KAFKA_GROUP_ID` | `order-processor` | *Consumer group* de `orders.created.v1` |
 | `order-processor` | `KAFKA_CONCURRENCY` | `3` | Hilos del listener (1–32); igual al número de particiones |
@@ -390,11 +390,11 @@ Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y 
 - Cubre `products-api` (`e2e/src/products-api`) y `clients-api` (`e2e/src/clients-api`): `GET /products/{id}` y `GET /clients/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
   `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `CLIENT_NOT_FOUND`, `INVALID_PARAMETER`, `REQUEST_REJECTED` (ruta inexistente), cabeceras de seguridad y la simulación de fallos. Los
   cuerpos se validan con `ajv` contra `contracts/openapi` (la imagen incluye una copia del contrato al construirse).
-- `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` de los contenedores `products-api` y `clients-api` en marcha (si difieren, falla con un mensaje claro) y se lo pasa a la suite como
+- `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` de los contenedores `products-api` y `clients-api` en marcha y se lo pasa a la suite como
   `FAULT_INJECTION_EXPECTED`: con `true` espera `PRD-FAIL-503` → 503 y `CLI-FAIL-429` → 429, ambos con `Retry-After`; con `false`, 404
   `PRODUCT_NOT_FOUND` y `CLIENT_NOT_FOUND`.
 - Las URL base llegan por `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
-- **QA es la puerta hacia production**: `./run.sh e2e staging`, si la suite pasa, marca la versión desplegada (etiquetas `staging-verified-<versión>`); el despliegue no marca. La imagen QA se construye desde `git archive HEAD` y `HEAD` debe ser la versión desplegada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue, y el job
+- QA es independiente del despliegue y no marca nada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue, y el job
   `e2e suite (typecheck, lint)` revisa tipos y *lint* de la suite.
 
 ## Entornos y despliegue
@@ -407,28 +407,22 @@ flujo completo. El CI ejecuta este mismo flujo en cada PR.
 |---|---|---|---|
 | desarrollo | `./run.sh up` | `b2b-orders-dev` | 28080–28082 + Kafka 9094 + MongoDB 27017 |
 | **staging** (testing) | `./run.sh staging` | `b2b-orders-staging` | 18080–18082 |
-| **production** (entregable) | `./run.sh production [ref]` | `b2b-orders-production` | 8080–8082 |
+| **production** (entregable) | `./run.sh production` | `b2b-orders-production` | 8080–8082 |
 
-```
-código commiteado ──▶ ./run.sh staging ──▶ imágenes b2b-orders/<servicio>:<versión> ──▶ staging + smoke test
-                                                │ ./run.sh e2e staging (QA): solo si pasa, etiqueta staging-verified-<versión>
-                                                ▼
-                     ./run.sh production ──▶ esas MISMAS imágenes, sin reconstruir ──▶ production
-```
+- **staging** y **production** exigen un árbol de trabajo sin cambios y construyen desde `git archive HEAD`: los
+  archivos ignorados (`node_modules`, `target`, `.env`…) nunca entran en una imagen. Las imágenes se etiquetan con el
+  árbol de git (`git rev-parse --short=12 HEAD^{tree}`) y con la versión de la plataforma (`:1.0.0`).
+- Cada despliegue espera a que los servicios estén *healthy* (`compose up --wait`) y ejecuta el *smoke test* (salud,
+  aislamiento de red, tópicos y MongoDB). En production, `FAULT_INJECTION_ENABLED` se fuerza a `false`. Si falla, se
+  corrige y se vuelve a desplegar; no hay *rollback* automático.
+- Las pruebas funcionales son la suite QA aparte ([QA end-to-end](#qa-end-to-end)), contra dev o staging.
 
-- **La versión es el árbol de código de git** (`git rev-parse HEAD^{tree}`), no el commit. Al integrar `release` en
-  `main` se crea un commit nuevo con el mismo código, así que `./run.sh production` desde `main` encuentra las
-  imágenes que pasaron staging en `release`. Si `main` tiene código distinto, se niega.
-- **staging** exige un árbol de trabajo sin cambios y construye desde `git archive HEAD`: los archivos ignorados
-  (`node_modules`, `target`, `.env`…) nunca entran en una imagen. **El despliegue no marca nada**: la marca la escribe QA, con `./run.sh e2e staging`. Esa orden deriva la versión de las imágenes en marcha (los cuatro servicios deben ser `b2b-orders/<servicio>:<versión>` de la misma versión) y exige que sea la de `HEAD`; construye la imagen QA desde `git archive HEAD`, borra cualquier marca anterior de esa versión y solo etiqueta si la suite pasa. `./run.sh e2e dev` nunca marca.
-- **production** no construye ni prueba: despliega directamente las etiquetas `staging-verified-<versión>`.
-  `[ref]` es una rama o un commit (por defecto `HEAD`).
-- **Rollback automático** en los dos entornos: si un servicio no queda *healthy*, si falla el *smoke test* (salud,
-  aislamiento de red, tópicos y MongoDB), si en production la simulación de fallos no está apagada (T-35) o si se
-  interrumpe con Ctrl+C, se vuelven a desplegar las imágenes anteriores de los cuatro servicios. Los datos (Kafka,
-  MongoDB) no se revierten.
-- **El despliegue solo verifica salud e infraestructura** (el *smoke test*), más, en production, la comprobación de
-  configuración de la simulación de fallos. Las pruebas funcionales son la suite QA aparte ([QA end-to-end](#qa-end-to-end)).
+## Versionado
+
+- **Plataforma:** SemVer, etiqueta de git `v1.0.0` en la entrega; el historial está en [CHANGELOG.md](CHANGELOG.md).
+- **Servicios:** versión `1.0.0` en su manifiesto (`package.json`, `pom.xml`, etc.).
+- **Contratos:** versionados aparte: `info.version` en el OpenAPI y sufijo `.v1` en los tópicos.
+
 - Con desarrollo, staging y production a la vez, asigna 8 GB a Docker Desktop (*Settings → Resources*).
 
 ### Ramas y CI
