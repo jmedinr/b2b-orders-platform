@@ -13,7 +13,7 @@
 
   <groupId>com.b2b.orders</groupId>
   <artifactId>order-processor</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <name>order-processor</name>
   <description>Order processing worker: eligibility, pricing, idempotent persistence and publication</description>
 
