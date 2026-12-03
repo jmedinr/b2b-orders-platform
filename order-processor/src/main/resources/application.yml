@@ -32,6 +32,19 @@ order-processor:
 
 server:
   port: ${PORT:8080}
+  max-http-request-header-size: 16KB
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-exception: never
+    include-binding-errors: never
+  tomcat:
+    connection-timeout: 5s
+    max-http-form-post-size: 8KB
+    max-swallow-size: 64KB
+    threads:
+      max: 50
+    accept-count: 100
   # graceful shutdown is the default since Spring Boot 3.4: in-flight requests drain on SIGTERM
 
 management:

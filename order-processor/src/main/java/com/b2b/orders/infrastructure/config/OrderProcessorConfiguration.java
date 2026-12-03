@@ -25,6 +25,7 @@ import com.b2b.orders.infrastructure.persistence.MongoClientFactory;
 import com.b2b.orders.infrastructure.persistence.MongoOrderRepository;
 import com.b2b.orders.infrastructure.persistence.MongoProperties;
 import com.b2b.orders.infrastructure.persistence.OrderIndexes;
+import com.b2b.orders.infrastructure.web.SecurityHeadersFilter;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import java.time.Clock;
@@ -50,6 +51,11 @@ public class OrderProcessorConfiguration {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    SecurityHeadersFilter securityHeadersFilter() {
+        return new SecurityHeadersFilter();
     }
 
     @Bean
