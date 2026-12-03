@@ -19,6 +19,8 @@ export interface TestApp {
 export interface TestAppOptions {
   /** Same switch as FAULT_INJECTION_ENABLED. Off by default, like in production. */
   readonly faultInjectionEnabled?: boolean;
+  /** Same switch as RATE_LIMIT_PER_SECOND. Unset: no limiter, so unrelated tests never hit it. */
+  readonly rateLimitPerSecond?: number;
 }
 
 /** Builds the app with the same wiring as main.ts (AppModule.forRoot + configureApp) and captures what it logs. */
@@ -43,7 +45,7 @@ export async function createTestApp(
     error: (message: unknown) => void logs.error.push(message),
   };
   app.useLogger(logger);
-  configureApp(app);
+  configureApp(app, options.rateLimitPerSecond);
   await app.init();
   return { app, logs };
 }

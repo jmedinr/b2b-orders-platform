@@ -1,6 +1,5 @@
-import { applyDecorators } from '@nestjs/common';
+import { HttpStatus, applyDecorators } from '@nestjs/common';
 import { ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { HTTP_NOT_FOUND, HTTP_OK } from '../common/http';
 import { ProblemCode } from '../common/problem';
 import {
   ApiCommonProblemResponses,
@@ -30,14 +29,14 @@ export function ApiGetClient(): MethodDecorator {
     }),
     ApiTraceabilityHeaders(),
     ApiResponse({
-      status: HTTP_OK,
+      status: HttpStatus.OK,
       description: 'Client found.',
       headers: CORRELATION_ID_RESPONSE_HEADERS,
       type: ClientResponseDto,
       example: CLIENT_EXAMPLE,
     }),
     ApiProblemResponse(
-      HTTP_NOT_FOUND,
+      HttpStatus.NOT_FOUND,
       `Business not-found, \`code\` = ${ProblemCode.ClientNotFound}. A 404 without this code is NOT a business answer.`,
       {
         example: {

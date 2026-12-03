@@ -1,10 +1,4 @@
-import {
-  HTTP_BAD_REQUEST,
-  HTTP_INTERNAL_SERVER_ERROR,
-  HTTP_NOT_FOUND,
-  HTTP_SERVICE_UNAVAILABLE,
-  HTTP_TOO_MANY_REQUESTS,
-} from './http';
+import { HttpStatus } from '@nestjs/common';
 
 /**
  * Stable, machine-readable error codes of the shared error standard (contracts/openapi/common/problem.yaml).
@@ -25,31 +19,31 @@ export const PROBLEM_TYPE_PREFIX = 'urn:b2b-orders:problem:';
 
 /** What never changes between occurrences of a code: its status and title. */
 export const PROBLEM_KINDS: Readonly<
-  Record<ProblemCode, { readonly status: number; readonly title: string }>
+  Record<ProblemCode, { readonly status: HttpStatus; readonly title: string }>
 > = {
   [ProblemCode.InvalidParameter]: {
-    status: HTTP_BAD_REQUEST,
+    status: HttpStatus.BAD_REQUEST,
     title: 'Invalid parameter',
   },
   [ProblemCode.ClientNotFound]: {
-    status: HTTP_NOT_FOUND,
+    status: HttpStatus.NOT_FOUND,
     title: 'Client not found',
   },
   [ProblemCode.RateLimited]: {
-    status: HTTP_TOO_MANY_REQUESTS,
+    status: HttpStatus.TOO_MANY_REQUESTS,
     title: 'Too many requests',
   },
   [ProblemCode.InternalError]: {
-    status: HTTP_INTERNAL_SERVER_ERROR,
+    status: HttpStatus.INTERNAL_SERVER_ERROR,
     title: 'Internal error',
   },
   [ProblemCode.ServiceUnavailable]: {
-    status: HTTP_SERVICE_UNAVAILABLE,
+    status: HttpStatus.SERVICE_UNAVAILABLE,
     title: 'Service unavailable',
   },
   // The status is replaced per occurrence.
   [ProblemCode.RequestRejected]: {
-    status: HTTP_BAD_REQUEST,
+    status: HttpStatus.BAD_REQUEST,
     title: 'Request rejected',
   },
 };
@@ -78,7 +72,7 @@ export interface ProblemDraft {
   readonly code: ProblemCode;
   readonly detail: string;
   /** Only for codes whose status varies per occurrence (REQUEST_REJECTED). */
-  readonly status?: number;
+  readonly status?: HttpStatus;
   readonly title?: string;
   readonly headers?: Readonly<Record<string, string>>;
 }

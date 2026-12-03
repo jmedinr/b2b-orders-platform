@@ -21,7 +21,7 @@ async function bootstrap(): Promise<void> {
     AppModule.forRoot(config),
     { ...APP_OPTIONS, logger },
   );
-  configureApp(app);
+  configureApp(app, config.rateLimitPerSecond);
   warnIfFaultInjectionEnabled(config, logger);
 
   // useProcessExit: Node runs as PID 1 in the container, where a re-raised signal without a handler is ignored.

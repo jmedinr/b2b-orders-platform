@@ -13,14 +13,14 @@ export const ORDER_ID_MAX_LENGTH = 64;
  * up in logs): the correlation id is replaced by a generated one and the order id is dropped. These headers never
  * cause an error response: the operation documents them but does not validate them.
  */
-export const CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
-export const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+const SAFE_ID_CHARSET = '[A-Za-z0-9._:-]';
+const safeIdPattern = (maxLength: number): RegExp =>
+  new RegExp(`^${SAFE_ID_CHARSET}{1,${maxLength}}$`);
+export const CORRELATION_ID_PATTERN = safeIdPattern(CORRELATION_ID_MAX_LENGTH);
+export const ORDER_ID_PATTERN = safeIdPattern(ORDER_ID_MAX_LENGTH);
 
-export const HTTP_OK = 200;
-export const HTTP_BAD_REQUEST = 400;
-export const HTTP_NOT_FOUND = 404;
-export const HTTP_TOO_MANY_REQUESTS = 429;
-export const HTTP_INTERNAL_SERVER_ERROR = 500;
-export const HTTP_SERVICE_UNAVAILABLE = 503;
-export const HTTP_MIN_CLIENT_ERROR = 400;
-export const HTTP_MAX_STATUS = 599;
+export const MIN_CLIENT_ERROR_STATUS = 400;
+export const MAX_HTTP_STATUS = 599;
+
+export const HEALTH_PATH = '/health';
+export const RATE_LIMIT_RETRY_AFTER_SECONDS = 1;
