@@ -24,8 +24,8 @@ check "every service sets no-new-privileges" \
   '.services | to_entries[] | select((.value.security_opt // []) | index("no-new-privileges:true") | not) | .key' || status=1
 check "every service limits processes" \
   '.services | to_entries[] | select((.value.pids_limit // .value.deploy.resources.limits.pids // null) == null) | .key' || status=1
-check "long-running services limit memory (exception: kafka-init, one-shot)" \
-  '.services | to_entries[] | select(.key != "kafka-init") | select(.value.deploy.resources.limits.memory == null) | .key' || status=1
+check "every service limits memory" \
+  '.services | to_entries[] | select(.value.deploy.resources.limits.memory == null) | .key' || status=1
 check "application services have a read-only filesystem (exceptions: kafka, mongodb, kafka-init)" \
   '.services | to_entries[] | select(.key | IN("kafka","mongodb","kafka-init") | not) | select(.value.read_only != true) | .key' || status=1
 check "only mongodb adds capabilities, and only CHOWN SETUID SETGID DAC_OVERRIDE" \
