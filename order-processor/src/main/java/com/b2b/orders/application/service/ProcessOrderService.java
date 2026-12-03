@@ -8,6 +8,7 @@ import com.b2b.orders.application.port.out.FailureSaveOutcome;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.application.port.out.ResultPublisherPort;
 import com.b2b.orders.application.port.out.SaveOutcome;
 import com.b2b.orders.domain.eligibility.EligibilityPolicy;
@@ -27,6 +28,7 @@ import com.b2b.orders.domain.pricing.OrderPricer;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.domain.validation.OrderValidator;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -48,12 +50,13 @@ public class ProcessOrderService implements ProcessOrderUseCase {
     private final ResultPublisherPort publisher;
     private final IdGeneratorPort ids;
     private final DecisionObserver observer;
+    private final ProcessingMetrics metrics;
     private final Clock clock;
 
     public ProcessOrderService(OrderValidator validator, ReceivedEventClassifier classifier,
             EligibilityPolicy eligibility, OrderPricer pricer, OrderEnrichmentPort enrichment,
             OrderRepositoryPort repository, ResultPublisherPort publisher, IdGeneratorPort ids,
-            DecisionObserver observer, Clock clock) {
+            DecisionObserver observer, ProcessingMetrics metrics, Clock clock) {
         this.validator = validator;
         this.classifier = classifier;
         this.eligibility = eligibility;
@@ -63,12 +66,19 @@ public class ProcessOrderService implements ProcessOrderUseCase {
         this.publisher = publisher;
         this.ids = ids;
         this.observer = observer;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
     @Override
     public ProcessingOutcome process(OrderDraft draft, MessageTrace trace) {
         Instant receivedAt = clock.instant();
+        ProcessingOutcome outcome = handle(draft, trace, receivedAt);
+        metrics.processed(outcome, Duration.between(receivedAt, clock.instant()));
+        return outcome;
+    }
+
+    private ProcessingOutcome handle(OrderDraft draft, MessageTrace trace, Instant receivedAt) {
         Order order = validator.validate(draft);
         Optional<StoredResult> current = repository.findCurrent(order.orderId());
         return switch (classifier.classify(order, current)) {

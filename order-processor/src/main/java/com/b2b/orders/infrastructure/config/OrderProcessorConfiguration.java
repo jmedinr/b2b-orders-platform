@@ -5,6 +5,7 @@ import com.b2b.orders.application.port.out.DecisionObserver;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.application.port.out.ResultPublisherPort;
 import com.b2b.orders.application.service.ProcessOrderService;
 import com.b2b.orders.domain.eligibility.EligibilityPolicy;
@@ -23,6 +24,8 @@ import com.b2b.orders.infrastructure.kafka.KafkaInfrastructure;
 import com.b2b.orders.infrastructure.kafka.OrderCreatedListener;
 import com.b2b.orders.infrastructure.kafka.OrderKafkaProperties;
 import com.b2b.orders.infrastructure.observability.DecisionLogger;
+import com.b2b.orders.infrastructure.observability.MicrometerProcessingMetrics;
+import com.b2b.orders.infrastructure.observability.ProductCacheMetrics;
 import com.b2b.orders.infrastructure.observability.PublicationPendingMetrics;
 import com.b2b.orders.infrastructure.persistence.MongoClientFactory;
 import com.b2b.orders.infrastructure.persistence.MongoOrderRepository;
@@ -31,6 +34,7 @@ import com.b2b.orders.infrastructure.persistence.OrderIndexes;
 import com.b2b.orders.infrastructure.web.SecurityHeadersFilter;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.util.UUID;
 import org.bson.Document;
@@ -68,16 +72,27 @@ public class OrderProcessorConfiguration {
     }
 
     @Bean
+    ProcessingMetrics processingMetrics(MeterRegistry registry) {
+        return new MicrometerProcessingMetrics(registry);
+    }
+
+    @Bean
+    ProductCacheMetrics productCacheMetrics(ProductCache cache) {
+        return new ProductCacheMetrics(cache);
+    }
+
+    @Bean
     DecisionObserver decisionObserver() {
         return new DecisionLogger();
     }
 
     @Bean
     ProcessOrderUseCase processOrderUseCase(OrderEnrichmentPort enrichment, OrderRepositoryPort repository,
-            ResultPublisherPort publisher, IdGeneratorPort ids, DecisionObserver observer, Clock clock) {
+            ResultPublisherPort publisher, IdGeneratorPort ids, DecisionObserver observer, ProcessingMetrics metrics,
+            Clock clock) {
         return new ProcessOrderService(new OrderValidator(), new ReceivedEventClassifier(), new EligibilityPolicy(),
                 new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), enrichment, repository,
-                publisher, ids, observer, clock);
+                publisher, ids, observer, metrics, clock);
     }
 
     @Bean
@@ -131,13 +146,13 @@ public class OrderProcessorConfiguration {
     @Bean(name = OrderCreatedListener.CONTAINER_FACTORY)
     ConcurrentKafkaListenerContainerFactory<byte[], byte[]> orderCreatedContainerFactory(
             OrderKafkaProperties properties, KafkaTemplate<String, byte[]> template, IdGeneratorPort ids,
-            Clock clock) {
-        return KafkaInfrastructure.containerFactory(properties, template, ids, clock);
+            ProcessingMetrics metrics, Clock clock) {
+        return KafkaInfrastructure.containerFactory(properties, template, ids, metrics, clock);
     }
 
     @Bean
     OrderCreatedListener orderCreatedListener(ProcessOrderUseCase useCase, KafkaTemplate<String, byte[]> template,
-            OrderKafkaProperties properties, IdGeneratorPort ids, Clock clock) {
-        return KafkaInfrastructure.listener(useCase, template, properties, ids, clock);
+            OrderKafkaProperties properties, IdGeneratorPort ids, ProcessingMetrics metrics, Clock clock) {
+        return KafkaInfrastructure.listener(useCase, template, properties, ids, metrics, clock);
     }
 }

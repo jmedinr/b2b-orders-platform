@@ -1,5 +1,6 @@
 package com.b2b.orders.infrastructure.kafka;
 
+import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.infrastructure.observability.EventLog;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -22,11 +23,14 @@ class DeadLetterPublisher {
 
     private final KafkaTemplate<String, byte[]> template;
     private final OrderKafkaProperties properties;
+    private final ProcessingMetrics metrics;
     private final Clock clock;
 
-    DeadLetterPublisher(KafkaTemplate<String, byte[]> template, OrderKafkaProperties properties, Clock clock) {
+    DeadLetterPublisher(KafkaTemplate<String, byte[]> template, OrderKafkaProperties properties, ProcessingMetrics metrics,
+            Clock clock) {
         this.template = template;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -51,6 +55,7 @@ class DeadLetterPublisher {
         add(record, DltContract.HEADER_COMPONENT, DltContract.COMPONENT);
         add(record, DltContract.HEADER_CORRELATION_ID, failure.correlationId());
         KafkaSend.confirmed(template, record, properties.sendTimeout());
+        metrics.deadLettered(failure.category().name());
         EventLog.warn(LOG, "DLT_SENT", "message sent to the DLT category={} attempts={}", failure.category(),
                 failure.attempts());
     }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
+import com.b2b.orders.application.support.RecordingMetrics;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
 import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.validation.InvalidOrderException;
@@ -118,14 +119,14 @@ class KafkaAdaptersIT {
         context.registerBean("template", KafkaTemplate.class, () -> KafkaInfrastructure.template(properties()));
         context.registerBean(OrderCreatedListener.CONTAINER_FACTORY, ConcurrentKafkaListenerContainerFactory.class,
                 () -> KafkaInfrastructure.containerFactory(properties(), template(), () -> UUID.randomUUID().toString(),
-                        Clock.systemUTC()));
+                        new RecordingMetrics(), Clock.systemUTC()));
         context.registerBean("listener", OrderCreatedListener.class, () -> {
             ProcessOrderUseCase useCase = (draft, trace) -> {
                 seen.add(draft);
                 return script.apply(draft);
             };
             return KafkaInfrastructure.listener(useCase, template(), properties(), () -> UUID.randomUUID().toString(),
-                    Clock.systemUTC());
+                    new RecordingMetrics(), Clock.systemUTC());
         });
         context.registerBean("publisher", KafkaResultPublisher.class,
                 () -> KafkaInfrastructure.resultPublisher(template(), properties()));

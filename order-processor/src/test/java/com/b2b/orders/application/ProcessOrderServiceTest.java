@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
 import com.b2b.orders.application.service.ProcessOrderService;
 import com.b2b.orders.application.support.InMemoryOrderRepository;
+import com.b2b.orders.application.support.RecordingMetrics;
 import com.b2b.orders.application.support.RecordingResultPublisher;
 import com.b2b.orders.application.support.StubEnrichment;
 import com.b2b.orders.domain.eligibility.EligibilityPolicy;
@@ -59,12 +60,13 @@ class ProcessOrderServiceTest {
     private record Observation(OrderStatus status, boolean persisted, int published) {}
 
     private final List<Observation> observations = new ArrayList<>();
+    private final RecordingMetrics metrics = new RecordingMetrics();
     private final ProcessOrderService service = new ProcessOrderService(new OrderValidator(), new ReceivedEventClassifier(), new EligibilityPolicy(),
             new OrderPricer(new LinePricer(new TaxPolicy(), new DiscountPolicy())), directories,
             repository, publisher, () -> "OUT-" + outputIds.incrementAndGet(),
             decided -> observations.add(new Observation(decided.status(), repository.find(ORDER_ID).isPresent(),
                     publisher.published().size())),
-            Clock.fixed(Instant.parse("2026-09-18T15:42:10Z"), ZoneOffset.UTC));
+            metrics, Clock.fixed(Instant.parse("2026-09-18T15:42:10Z"), ZoneOffset.UTC));
 
     private static OrderDraft draft(String eventId, long version) {
         return new OrderDraft(eventId, version, ORDER_ID, "MX", "MXN", "CLI-99821", "C1",
@@ -100,6 +102,20 @@ class ProcessOrderServiceTest {
         assertThat(stored.receivedAt()).isEqualTo(Instant.parse("2026-09-18T15:42:10Z"));
         assertThat(publisher.published()).containsExactly(stored);
         assertThat(repository.publication(ORDER_ID)).isEqualTo(PublicationState.PUBLISHED);
+    }
+
+    @Test
+    void should_report_every_handled_outcome_to_the_metrics_but_not_the_rejected_input() {
+        seedActiveCatalog();
+
+        process(draft("E1", 1));
+        process(draft("E1", 1));
+        process(draft("E2", 2));
+        process(draft("E0", 1));
+        assertThatThrownBy(() -> process(draft("E1", -5))).isInstanceOf(InvalidOrderException.class);
+
+        assertThat(metrics.outcomes()).containsExactly(ProcessingOutcome.APPROVED, ProcessingOutcome.DUPLICATE,
+                ProcessingOutcome.APPROVED, ProcessingOutcome.STALE);
     }
 
     @Test
