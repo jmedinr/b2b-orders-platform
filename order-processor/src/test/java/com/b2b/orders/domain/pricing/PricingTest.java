@@ -62,9 +62,15 @@ class PricingTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("taxCategory");
     }
 
-    @Test
-    void should_apply_the_general_table_to_the_simplified_regime() {
-        assertThat(taxPolicy.rate(Market.PE, TaxCategory.STANDARD, TaxRegime.SIMPLIFIED)).isEqualByComparingTo("0.18");
+    @ParameterizedTest
+    @CsvSource({
+        "MX,STANDARD", "MX,REDUCED", "MX,EXEMPT",
+        "CO,STANDARD", "CO,REDUCED", "CO,EXEMPT",
+        "PE,STANDARD", "PE,REDUCED", "PE,EXEMPT"
+    })
+    void should_charge_the_simplified_regime_the_same_tax_as_the_general_one(Market market, TaxCategory category) {
+        assertThat(taxPolicy.rate(market, category, TaxRegime.SIMPLIFIED))
+                .isEqualByComparingTo(taxPolicy.rate(market, category, TaxRegime.GENERAL));
     }
 
     @ParameterizedTest

@@ -7,7 +7,11 @@ import java.math.BigDecimal;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** Tax rate by market and product tax category; an EXEMPT client regime overrides the table. */
+/**
+ * Tax rate by market and product tax category; an EXEMPT client regime overrides the table. Every other regime,
+ * SIMPLIFIED included, uses the table: simplified regimes change how the buyer pays its own taxes, not the VAT
+ * charged on the goods it buys.
+ */
 public class TaxPolicy {
 
     private static final BigDecimal NO_TAX = BigDecimal.ZERO;
