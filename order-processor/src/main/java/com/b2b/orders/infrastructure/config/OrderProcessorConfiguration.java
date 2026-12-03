@@ -1,5 +1,6 @@
 package com.b2b.orders.infrastructure.config;
 
+import com.b2b.orders.application.port.in.GetOrderUseCase;
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.port.out.DecisionObserver;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
@@ -7,6 +8,7 @@ import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.OrderRepositoryPort;
 import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.application.port.out.ResultPublisherPort;
+import com.b2b.orders.application.service.GetOrderService;
 import com.b2b.orders.application.service.ProcessOrderService;
 import com.b2b.orders.domain.eligibility.EligibilityPolicy;
 import com.b2b.orders.domain.idempotency.ReceivedEventClassifier;
@@ -100,6 +102,11 @@ public class OrderProcessorConfiguration {
         return properties.enabled()
                 ? new CaffeineProductCache(properties.ttl(), properties.maxSize(), System::nanoTime)
                 : ProductCache.PASS_THROUGH;
+    }
+
+    @Bean
+    GetOrderUseCase getOrderUseCase(OrderRepositoryPort repository) {
+        return new GetOrderService(repository);
     }
 
     @Bean(destroyMethod = "close")

@@ -255,13 +255,12 @@ class MongoOrderRepositoryIT extends OrderRepositoryContract {
     }
 
     @Test
-    void should_create_the_annex_a_indexes_idempotently() {
+    void should_create_only_the_indexes_a_query_uses_idempotently() {
         OrderIndexes.ensure(orders);
         OrderIndexes.ensure(orders);
 
         List<Document> indexes = orders.listIndexes().into(new ArrayList<>());
         assertThat(indexes).extracting(index -> index.getString("name")).containsExactlyInAnyOrder("_id_",
-                "eventId_1", "status_1_processedAt_-1", "client.clientId_1_processedAt_-1",
                 "publication.status_1_processedAt_1");
         assertThat(indexes.stream().filter(i -> i.getString("name").startsWith("publication"))
                 .findFirst().orElseThrow().get("partialFilterExpression", Document.class))

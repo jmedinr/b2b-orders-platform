@@ -1,6 +1,9 @@
 spring:
   application:
     name: order-processor
+  jackson:
+    generator:
+      write-bigdecimal-as-plain: true   # money as plain decimals, like the published events
   threads:
     virtual:
       enabled: true          # ADR-001: virtual threads for I/O-bound work
@@ -40,7 +43,7 @@ server:
   error:
     include-message: never
     include-stacktrace: never
-    include-exception: never
+    include-exception: false
     include-binding-errors: never
   tomcat:
     connection-timeout: 5s
