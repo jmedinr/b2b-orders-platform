@@ -2,12 +2,13 @@ package com.b2b.orders.infrastructure.http;
 
 import com.b2b.orders.application.port.out.Enrichment;
 import com.b2b.orders.application.port.out.OrderEnrichmentPort;
+import com.b2b.orders.application.port.out.TransientInfrastructureException;
 import com.b2b.orders.domain.failure.ExternalTarget;
-import com.b2b.orders.domain.failure.ExternalTransientException;
 import com.b2b.orders.domain.model.Client;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;
 import com.b2b.orders.domain.model.ProductLookup;
+import com.b2b.orders.domain.validation.OrderLimits;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -81,7 +82,7 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
         } catch (InterruptedException e) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
-            throw new ExternalTransientException(ExternalTarget.PRODUCTS_API, "enrichment cancelled", e);
+            throw new TransientInfrastructureException("enrichment interrupted: the process is stopping");
         }
         Map<String, ProductLookup> ordered = new LinkedHashMap<>();
         order.items().forEach(line -> ordered.put(line.productId(), found.get(line.productId())));
@@ -90,16 +91,24 @@ public final class HttpEnrichmentAdapter implements OrderEnrichmentPort, AutoClo
     }
 
     private Optional<Client> fetchClient(Order order, ApiCaller.Trace trace, Deadline deadline) {
-        URI uri = URI.create(base(settings.clientsBaseUrl()) + "/clients/" + order.clientId());
+        URI uri = URI.create(base(settings.clientsBaseUrl()) + "/clients/" + safeId(order.clientId()));
         return caller.call(ExternalTarget.CLIENTS_API, uri, trace, new Semaphore(1), deadline,
                 CatalogMappers.client(order.clientId(), settings.retryAfterCap()));
     }
 
     private ProductLookup fetchProduct(Order order, String productId, ApiCaller.Trace trace, Semaphore permits,
             Deadline deadline) {
-        URI uri = URI.create(base(settings.productsBaseUrl()) + "/products/" + productId + "?market=" + order.market());
+        URI uri = URI.create(base(settings.productsBaseUrl()) + "/products/" + safeId(productId) + "?market=" + order.market());
         return caller.call(ExternalTarget.PRODUCTS_API, uri, trace, permits, deadline,
                 CatalogMappers.product(productId, settings.retryAfterCap()));
+    }
+
+    /** The order was validated already; this keeps a path segment from ever being built from an unchecked value. */
+    private static String safeId(String id) {
+        if (id == null || !OrderLimits.IDENTIFIER.matcher(id).matches()) {
+            throw new IllegalArgumentException("identifier does not match the contract pattern");
+        }
+        return id;
     }
 
     private static String base(URI url) {

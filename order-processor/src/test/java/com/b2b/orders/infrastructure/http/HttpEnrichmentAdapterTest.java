@@ -44,6 +44,19 @@ class HttpEnrichmentAdapterTest {
 
     private HttpEnrichmentAdapter adapter;
 
+    /**
+     * The first request of a cold JVM (selector thread, default SSLContext) can take longer than the scaled-down read
+     * timeout. That timeout is a genuine, counted attempt (root cause of a failure seen when this class ran first),
+     * so the tests warm the JDK client up once instead of widening every timeout.
+     */
+    @org.junit.jupiter.api.BeforeAll
+    static void warmUpJdkHttpClient() throws Exception {
+        try (java.net.http.HttpClient warm = java.net.http.HttpClient.newHttpClient()) {
+            warm.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(wiremock.baseUrl() + "/__admin/health"))
+                    .timeout(Duration.ofSeconds(10)).build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+        }
+    }
+
     @BeforeEach
     void setUp() {
         wiremock.resetAll();
@@ -133,9 +146,12 @@ class HttpEnrichmentAdapterTest {
     void should_treat_a_404_with_an_unknown_or_foreign_code_as_definitive() {
         wiremock.stubFor(product("PRD-A").willReturn(problem(404, "SOMETHING_ELSE")));
         wiremock.stubFor(product("PRD-B").willReturn(problem(404, "CLIENT_NOT_FOUND")));
+        wiremock.stubFor(product("PRD-C").willReturn(problem(404, "REQUEST_REJECTED")));
 
         assertThatThrownBy(() -> adapter.enrich(order("PRD-A"))).isInstanceOf(ExternalDefinitiveException.class);
         assertThatThrownBy(() -> adapter.enrich(order("PRD-B"))).isInstanceOf(ExternalDefinitiveException.class);
+        assertThatThrownBy(() -> adapter.enrich(order("PRD-C"))).isInstanceOf(ExternalDefinitiveException.class);
+        assertThat(calls("/products/PRD-C")).isEqualTo(1);
         wiremock.stubFor(get(urlPathEqualTo("/clients/" + CLIENT_ID))
                 .willReturn(aResponse().withStatus(404).withHeader("Content-Type", "application/problem+json")));
         assertThatThrownBy(() -> adapter.enrich(order("PRD-A"))).isInstanceOf(ExternalDefinitiveException.class);
@@ -292,12 +308,49 @@ class HttpEnrichmentAdapterTest {
     @Test
     void should_cancel_calls_still_running_when_another_one_fails() {
         wiremock.stubFor(product("PRD-SLOW").willReturn(json(productJson("PRD-SLOW", "ACTIVE", "STANDARD"))
-                .withFixedDelay(250)));
+                .withFixedDelay(2000)));
         wiremock.stubFor(get(urlPathEqualTo("/clients/" + CLIENT_ID)).willReturn(problem(400, "INVALID_PARAMETER")));
 
         long start = System.nanoTime();
         assertThatThrownBy(() -> adapter.enrich(order("PRD-SLOW"))).isInstanceOf(ExternalDefinitiveException.class);
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(240));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
+    }
+
+    @Test
+    void should_cut_a_call_still_in_flight_when_the_order_budget_expires() {
+        adapter.close();
+        adapter = new HttpEnrichmentAdapter(new ExternalApiProperties(java.net.URI.create(wiremock.baseUrl()),
+                java.net.URI.create(wiremock.baseUrl()), Duration.ofMillis(500), Duration.ofSeconds(5), 3,
+                Duration.ofMillis(20), 3, Duration.ofSeconds(2), Duration.ofMillis(600), 8, 4096));
+        wiremock.stubFor(product("PRD-001").willReturn(json(productJson("PRD-001", "ACTIVE", "STANDARD"))
+                .withFixedDelay(4000)));
+
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> adapter.enrich(order("PRD-001"))).isInstanceOf(ExternalTransientException.class);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1800));
+        assertThat(calls("/products/PRD-001")).isEqualTo(1);
+    }
+
+    @Test
+    void should_refuse_to_build_a_url_from_an_identifier_outside_the_contract_pattern() {
+        assertThatThrownBy(() -> adapter.enrich(order("../admin"))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(wiremock.getAllServeEvents().stream()
+                .filter(e -> e.getRequest().getUrl().contains("admin"))).isEmpty();
+    }
+
+    @Test
+    void should_report_an_interruption_as_infrastructure_so_the_message_is_redelivered_not_sent_to_the_dlt() {
+        wiremock.stubFor(product("PRD-001").willReturn(json(productJson("PRD-001", "ACTIVE", "STANDARD"))
+                .withFixedDelay(700)));
+        Thread.currentThread().interrupt();
+
+        try {
+            assertThatThrownBy(() -> adapter.enrich(order("PRD-001")))
+                    .isInstanceOf(com.b2b.orders.application.port.out.TransientInfrastructureException.class);
+        } finally {
+            Thread.interrupted();
+        }
     }
 }

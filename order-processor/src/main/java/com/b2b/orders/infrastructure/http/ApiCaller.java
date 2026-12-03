@@ -4,6 +4,7 @@ import static com.b2b.orders.infrastructure.http.ApiContract.HEADER_CORRELATION_
 import static com.b2b.orders.infrastructure.http.ApiContract.HEADER_ORDER_ID;
 import static com.b2b.orders.infrastructure.http.ApiContract.MEDIA_JSON;
 
+import com.b2b.orders.application.port.out.TransientInfrastructureException;
 import com.b2b.orders.domain.failure.ExternalDefinitiveException;
 import com.b2b.orders.domain.failure.ExternalTarget;
 import com.b2b.orders.domain.failure.ExternalTransientException;
@@ -79,7 +80,7 @@ final class ApiCaller implements AutoCloseable {
             if (remaining.isZero()) {
                 throw budgetExhausted(target);
             }
-            ApiResponse response = send(target, request(uri, trace, min(settings.readTimeout(), remaining)));
+            ApiResponse response = send(target, request(uri, trace, min(settings.readTimeout(), remaining)), deadline);
             return mapper.map(response);
         } catch (TransportFailure failure) {
             return new Outcome.Retry<>(failure.getMessage(), Optional.empty());
@@ -99,10 +100,10 @@ final class ApiCaller implements AutoCloseable {
     }
 
     /** The whole exchange, body included, is bounded: a server that stalls after the headers is cut as well. */
-    private ApiResponse send(ExternalTarget target, HttpRequest request) throws TransportFailure {
+    private ApiResponse send(ExternalTarget target, HttpRequest request, Deadline deadline) throws TransportFailure {
         CompletableFuture<HttpResponse<byte[]>> pending = http.sendAsync(
                 request, info -> new BoundedBodySubscriber(settings.maxResponseBytes()));
-        Duration limit = request.timeout().orElseThrow().plus(settings.connectTimeout());
+        Duration limit = min(request.timeout().orElseThrow().plus(settings.connectTimeout()), deadline.remaining());
         try {
             HttpResponse<byte[]> response = pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
             return new ApiResponse(response.statusCode(), response.headers(), response.body());
@@ -114,7 +115,7 @@ final class ApiCaller implements AutoCloseable {
         } catch (InterruptedException e) {
             pending.cancel(true);
             Thread.currentThread().interrupt();
-            throw new ExternalTransientException(target, "call cancelled", e);
+            throw new TransientInfrastructureException("HTTP call interrupted: the process is stopping");
         }
     }
 
@@ -135,7 +136,7 @@ final class ApiCaller implements AutoCloseable {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ExternalTransientException(target, "call cancelled", e);
+            throw new TransientInfrastructureException("HTTP call interrupted: the process is stopping");
         }
     }
 
@@ -147,7 +148,7 @@ final class ApiCaller implements AutoCloseable {
             Thread.sleep(wait);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ExternalTransientException(target, "call cancelled", e);
+            throw new TransientInfrastructureException("HTTP call interrupted: the process is stopping");
         }
     }
 
