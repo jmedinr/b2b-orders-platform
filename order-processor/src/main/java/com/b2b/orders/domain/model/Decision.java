@@ -17,4 +17,12 @@ public sealed interface Decision {
             return OrderStatus.REJECTED;
         }
     }
+
+    /** The order could not be decided because a dependency failed; {@code summary} carries no producer data. */
+    record TechnicalFailure(FailureCategory category, String summary) implements Decision {
+        @Override
+        public OrderStatus status() {
+            return OrderStatus.TECHNICAL_FAILURE;
+        }
+    }
 }

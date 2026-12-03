@@ -2,21 +2,25 @@ package com.b2b.orders.application.service;
 
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
-import com.b2b.orders.application.port.out.ClientDirectoryPort;
+import com.b2b.orders.application.port.out.Enrichment;
+import com.b2b.orders.application.port.out.FailureSaveOutcome;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
+import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.OrderRepositoryPort;
-import com.b2b.orders.application.port.out.ProductCatalogPort;
 import com.b2b.orders.application.port.out.ResultPublisherPort;
 import com.b2b.orders.application.port.out.SaveOutcome;
 import com.b2b.orders.domain.eligibility.EligibilityPolicy;
-import com.b2b.orders.domain.model.Client;
+import com.b2b.orders.domain.failure.ExternalDefinitiveException;
+import com.b2b.orders.domain.failure.ExternalTransientException;
+import com.b2b.orders.domain.idempotency.ReceivedEventClassifier;
 import com.b2b.orders.domain.model.Decision;
+import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.model.Order;
-import com.b2b.orders.domain.model.OrderLine;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.Product;
 import com.b2b.orders.domain.model.ProductLookup;
 import com.b2b.orders.domain.model.RejectionReason;
+import com.b2b.orders.domain.model.StoredResult;
 import com.b2b.orders.domain.pricing.OrderPricer;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.domain.validation.OrderValidator;
@@ -27,29 +31,30 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * validate, enrich, decide, persist, publish. Any port failure aborts before persisting: there is never a partial
- * approval. Retries live in the adapters (HTTP) and in the consumer error handler (infrastructure), not here.
+ * validate, classify against the stored state, enrich, decide, persist, publish. A failure of the internal APIs is
+ * a TECHNICAL_FAILURE of the whole order whatever the client status: there are no partial decisions. Retries live in
+ * the adapters (HTTP) and in the consumer error handler (infrastructure), not here.
  */
 public class ProcessOrderService implements ProcessOrderUseCase {
 
     private final OrderValidator validator;
+    private final ReceivedEventClassifier classifier;
     private final EligibilityPolicy eligibility;
     private final OrderPricer pricer;
-    private final ClientDirectoryPort clients;
-    private final ProductCatalogPort products;
+    private final OrderEnrichmentPort enrichment;
     private final OrderRepositoryPort repository;
     private final ResultPublisherPort publisher;
     private final IdGeneratorPort ids;
     private final Clock clock;
 
-    public ProcessOrderService(OrderValidator validator, EligibilityPolicy eligibility, OrderPricer pricer,
-            ClientDirectoryPort clients, ProductCatalogPort products, OrderRepositoryPort repository,
-            ResultPublisherPort publisher, IdGeneratorPort ids, Clock clock) {
+    public ProcessOrderService(OrderValidator validator, ReceivedEventClassifier classifier,
+            EligibilityPolicy eligibility, OrderPricer pricer, OrderEnrichmentPort enrichment,
+            OrderRepositoryPort repository, ResultPublisherPort publisher, IdGeneratorPort ids, Clock clock) {
         this.validator = validator;
+        this.classifier = classifier;
         this.eligibility = eligibility;
         this.pricer = pricer;
-        this.clients = clients;
-        this.products = products;
+        this.enrichment = enrichment;
         this.repository = repository;
         this.publisher = publisher;
         this.ids = ids;
@@ -60,58 +65,104 @@ public class ProcessOrderService implements ProcessOrderUseCase {
     public ProcessingOutcome process(OrderDraft draft) {
         Instant receivedAt = clock.instant();
         Order order = validator.validate(draft);
-        Optional<Client> client = clients.find(order.clientId());
-        Decision decision = decide(order, client);
-        ProcessedOrder processed =
-                new ProcessedOrder(order, client, decision, receivedAt, clock.instant(), ids.newEventId());
-        return complete(repository.save(processed));
+        Optional<StoredResult> current = repository.findCurrent(order.orderId());
+        return switch (classifier.classify(order, current)) {
+            case DUPLICATE -> ProcessingOutcome.DUPLICATE;
+            case STALE -> ProcessingOutcome.STALE;
+            case VERSION_CONFLICT -> ProcessingOutcome.VERSION_CONFLICT;
+            case REPUBLISH_PENDING -> {
+                publishAndConfirm(current.orElseThrow().processed());
+                yield ProcessingOutcome.DUPLICATE;
+            }
+            case PROCESS -> processNew(order, receivedAt);
+        };
     }
 
-    private Decision decide(Order order, Optional<Client> client) {
-        Optional<RejectionReason> clientRejection = eligibility.checkClient(order, client);
+    private ProcessingOutcome processNew(Order order, Instant receivedAt) {
+        ProcessedOrder processed = evaluate(order, receivedAt);
+        if (processed.decision() instanceof Decision.TechnicalFailure failure) {
+            return persistFailure(processed, failure);
+        }
+        return persistResult(processed);
+    }
+
+    private ProcessedOrder evaluate(Order order, Instant receivedAt) {
+        try {
+            Enrichment enriched = enrichment.enrich(order);
+            Decision decision = decide(order, enriched);
+            return new ProcessedOrder(order, enriched.client(), decision, receivedAt, clock.instant(),
+                    Optional.of(ids.newEventId()));
+        } catch (ExternalTransientException e) {
+            return failed(order, receivedAt, FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED,
+                    e.target() + " unavailable after retries");
+        } catch (ExternalDefinitiveException e) {
+            return failed(order, receivedAt, FailureCategory.EXTERNAL_DEFINITIVE_ERROR,
+                    e.target() + " returned an unusable response");
+        }
+    }
+
+    private ProcessedOrder failed(Order order, Instant receivedAt, FailureCategory category, String summary) {
+        return new ProcessedOrder(order, Optional.empty(), new Decision.TechnicalFailure(category, summary),
+                receivedAt, clock.instant(), Optional.empty());
+    }
+
+    private Decision decide(Order order, Enrichment enriched) {
+        Optional<RejectionReason> clientRejection = eligibility.checkClient(order, enriched.client());
         if (clientRejection.isPresent()) {
             return new Decision.Rejected(clientRejection.get());
         }
-        Map<String, ProductLookup> lookups = fetchProducts(order);
-        Optional<RejectionReason> productRejection = eligibility.checkProducts(order, lookups);
+        Optional<RejectionReason> productRejection = eligibility.checkProducts(order, enriched.products());
         if (productRejection.isPresent()) {
             return new Decision.Rejected(productRejection.get());
         }
-        return new Decision.Approved(pricer.price(order, client.orElseThrow(), activeProducts(lookups)));
+        return new Decision.Approved(
+                pricer.price(order, enriched.client().orElseThrow(), foundProducts(enriched.products())));
     }
 
-    private Map<String, ProductLookup> fetchProducts(Order order) {
-        Map<String, ProductLookup> lookups = new LinkedHashMap<>();
-        for (OrderLine line : order.items()) {
-            lookups.put(line.productId(), products.find(line.productId(), order.market()));
-        }
-        return lookups;
-    }
-
-    private Map<String, Product> activeProducts(Map<String, ProductLookup> lookups) {
+    private Map<String, Product> foundProducts(Map<String, ProductLookup> lookups) {
         Map<String, Product> found = new LinkedHashMap<>();
         lookups.forEach((id, lookup) -> found.put(id, ((ProductLookup.Found) lookup).product()));
         return found;
     }
 
-    private ProcessingOutcome complete(SaveOutcome saved) {
-        return switch (saved) {
-            case SaveOutcome.Saved s -> {
-                publishAndConfirm(s.stored());
-                yield ProcessingOutcome.valueOf(s.stored().status().name());
+    private ProcessingOutcome persistResult(ProcessedOrder processed) {
+        return switch (repository.save(processed)) {
+            case SaveOutcome.Saved saved -> {
+                publishAndConfirm(saved.stored());
+                yield outcomeOf(saved.stored().decision());
             }
-            case SaveOutcome.DuplicatePendingPublication d -> {
-                publishAndConfirm(d.stored());
+            case SaveOutcome.DuplicatePendingPublication pending -> {
+                publishAndConfirm(pending.stored());
                 yield ProcessingOutcome.DUPLICATE;
             }
-            case SaveOutcome.DuplicatePublished d -> ProcessingOutcome.DUPLICATE;
-            case SaveOutcome.Stale s -> ProcessingOutcome.STALE;
-            case SaveOutcome.VersionConflict v -> ProcessingOutcome.VERSION_CONFLICT;
+            case SaveOutcome.DuplicatePublished published -> ProcessingOutcome.DUPLICATE;
+            case SaveOutcome.Stale stale -> ProcessingOutcome.STALE;
+            case SaveOutcome.VersionConflict conflict -> ProcessingOutcome.VERSION_CONFLICT;
+        };
+    }
+
+    private ProcessingOutcome persistFailure(ProcessedOrder failed, Decision.TechnicalFailure failure) {
+        return switch (repository.saveTechnicalFailure(failed)) {
+            case FailureSaveOutcome.Saved saved -> outcomeOf(failure);
+            case FailureSaveOutcome.AnnotatedExistingResult annotated -> outcomeOf(failure);
+            case FailureSaveOutcome.Duplicate duplicate -> ProcessingOutcome.DUPLICATE;
+            case FailureSaveOutcome.Stale stale -> ProcessingOutcome.STALE;
+            case FailureSaveOutcome.VersionConflict conflict -> ProcessingOutcome.VERSION_CONFLICT;
+        };
+    }
+
+    private ProcessingOutcome outcomeOf(Decision decision) {
+        return switch (decision) {
+            case Decision.Approved approved -> ProcessingOutcome.APPROVED;
+            case Decision.Rejected rejected -> ProcessingOutcome.REJECTED;
+            case Decision.TechnicalFailure failure ->
+                new ProcessingOutcome.TechnicalFailure(failure.category(), failure.summary());
         };
     }
 
     private void publishAndConfirm(ProcessedOrder stored) {
+        String resultEventId = stored.resultEventId().orElseThrow();
         publisher.publish(stored);
-        repository.markPublished(stored.order().orderId(), stored.resultEventId());
+        repository.markPublished(stored.order().orderId(), resultEventId);
     }
 }
