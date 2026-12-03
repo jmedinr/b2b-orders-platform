@@ -11,4 +11,12 @@ public record OrderDraft(
         String currency,
         String clientId,
         String channel,
-        List<ItemDraft> items) {}
+        List<ItemDraft> items,
+        String occurredAt) {
+
+    /** Draft of an event that carries no occurredAt (it is optional in the contract). */
+    public OrderDraft(String eventId, Long eventVersion, String orderId, String market, String currency,
+            String clientId, String channel, List<ItemDraft> items) {
+        this(eventId, eventVersion, orderId, market, currency, clientId, channel, items, null);
+    }
+}

@@ -12,6 +12,7 @@ record OrderCreatedMessage(
         String currency,
         String clientId,
         String channel,
+        String occurredAt,
         List<Item> items) {
 
     record Item(String productId, BigDecimal quantity, BigDecimal unitPrice) {}

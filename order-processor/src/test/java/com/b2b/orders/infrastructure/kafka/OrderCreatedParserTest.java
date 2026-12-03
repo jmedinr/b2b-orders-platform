@@ -38,6 +38,7 @@ class OrderCreatedParserTest {
 
         assertThat(draft.eventId()).isEqualTo("01J8ZP6M5E4RH0K7Y2N9A3TQWX");
         assertThat(draft.eventVersion()).isEqualTo(1L);
+        assertThat(draft.occurredAt()).isEqualTo("2026-09-18T15:42:10Z");
         assertThat(draft.items()).hasSize(2);
         assertThat(draft.items().get(0).quantity()).isEqualByComparingTo("24");
         assertThat(draft.items().get(0).unitPrice()).isEqualTo(new BigDecimal("35.5"));

@@ -49,6 +49,7 @@ final class OrderDocumentMapper {
                 .append(SCHEMA_VERSION, SCHEMA_VERSION_VALUE)
                 .append(EVENT_ID, order.eventId())
                 .append(EVENT_VERSION, order.eventVersion())
+                .append(OCCURRED_AT, order.occurredAt().map(Date::from).orElse(null))
                 .append(STATUS, processed.status().name())
                 .append(MARKET, order.market().name())
                 .append(CURRENCY, order.currency().name())
@@ -99,7 +100,8 @@ final class OrderDocumentMapper {
                 .toList();
         return new Order(document.getString(EVENT_ID), document.getLong(EVENT_VERSION), document.getString(ID),
                 Market.valueOf(document.getString(MARKET)), Currency.valueOf(document.getString(CURRENCY)),
-                document.getString(CLIENT_ID), document.getString(CHANNEL), items);
+                document.getString(CLIENT_ID), document.getString(CHANNEL), items,
+                Optional.ofNullable(document.getDate(OCCURRED_AT)).map(Date::toInstant));
     }
 
     private static Decision decision(Document document, OrderStatus status) {

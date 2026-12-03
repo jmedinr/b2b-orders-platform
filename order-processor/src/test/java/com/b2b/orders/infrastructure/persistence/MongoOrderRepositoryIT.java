@@ -109,6 +109,7 @@ class MongoOrderRepositoryIT {
         Document stored = raw(orderId);
         assertThat(stored.getInteger("schemaVersion")).isEqualTo(1);
         assertThat(stored.getString("status")).isEqualTo("APPROVED");
+        assertThat(stored.getDate("occurredAt").toInstant()).isEqualTo(ResultFixtures.OCCURRED_AT);
         assertThat(stored.get("totals", Document.class).get("grandTotal")).isInstanceOf(Decimal128.class);
         assertThat(stored.getList("lines", Document.class).getFirst().get("unitPrice")).isInstanceOf(Decimal128.class);
         assertThat(stored.get("client", Document.class).containsKey("name")).isFalse();

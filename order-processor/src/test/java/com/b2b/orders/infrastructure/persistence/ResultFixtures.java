@@ -26,6 +26,7 @@ import java.util.Optional;
 /** Results with the figures of the challenge's output example (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11 are not reused). */
 public final class ResultFixtures {
 
+    static final Instant OCCURRED_AT = Instant.parse("2026-09-18T15:42:10Z");
     static final Instant RECEIVED_AT = Instant.parse("2026-09-18T15:42:10.512Z");
     static final Instant PROCESSED_AT = Instant.parse("2026-09-18T15:42:10.947Z");
     private static final Client CLIENT = new Client("CLI-99821", ClientStatus.ACTIVE, Segment.WHOLESALE,
@@ -35,7 +36,7 @@ public final class ResultFixtures {
 
     private static Order order(String orderId, String eventId, long version) {
         return new Order(eventId, version, orderId, Market.MX, Currency.MXN, "CLI-99821", "C1",
-                List.of(new OrderLine("PRD-001", 24, new BigDecimal("35.50"))));
+                List.of(new OrderLine("PRD-001", 24, new BigDecimal("35.50"))), Optional.of(OCCURRED_AT));
     }
 
     public static ProcessedOrder approved(String orderId, String eventId, long version) {

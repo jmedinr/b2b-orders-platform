@@ -80,6 +80,6 @@ final class OrderCreatedParser {
                                 : new ItemDraft(item.productId(), item.quantity(), item.unitPrice()))
                         .toList();
         return new OrderDraft(message.eventId(), message.eventVersion(), message.orderId(), message.market(),
-                message.currency(), message.clientId(), message.channel(), items);
+                message.currency(), message.clientId(), message.channel(), items, message.occurredAt());
     }
 }

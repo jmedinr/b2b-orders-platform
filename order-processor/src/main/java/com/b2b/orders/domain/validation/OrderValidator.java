@@ -6,6 +6,8 @@ import com.b2b.orders.domain.model.MoneyRules;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,12 +28,25 @@ public class OrderValidator {
         Optional<Market> market = market(draft.market(), errors);
         Optional<Currency> currency = currency(draft.currency(), market, errors);
         List<OrderLine> items = items(draft.items(), errors);
+        Optional<Instant> occurredAt = occurredAt(draft.occurredAt(), errors);
 
         if (!errors.isEmpty()) {
             throw new InvalidOrderException(errors);
         }
         return new Order(eventId, eventVersion, orderId, market.orElseThrow(), currency.orElseThrow(), clientId,
-                channel, items);
+                channel, items, occurredAt);
+    }
+
+    private Optional<Instant> occurredAt(String value, List<ValidationError> errors) {
+        if (value == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Instant.parse(value));
+        } catch (DateTimeParseException e) {
+            errors.add(new ValidationError(ValidationErrorCode.INVALID_TIMESTAMP, "occurredAt"));
+            return Optional.empty();
+        }
     }
 
     private String identifier(String value, String field, Pattern pattern, boolean required,
