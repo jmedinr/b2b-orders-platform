@@ -97,8 +97,8 @@ public class OrderProcessorConfiguration {
     }
 
     @Bean
-    PublicationPendingMetrics publicationPendingMetrics(OrderRepositoryPort repository) {
-        return new PublicationPendingMetrics(repository);
+    PublicationPendingMetrics publicationPendingMetrics(OrderRepositoryPort repository, Clock clock) {
+        return new PublicationPendingMetrics(repository, clock);
     }
 
     @Bean

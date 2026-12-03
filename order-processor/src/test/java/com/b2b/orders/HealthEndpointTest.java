@@ -2,6 +2,8 @@ package com.b2b.orders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -9,6 +11,7 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 // Spring Boot turns metric export off in tests; the production default (on) is what is being verified.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -18,6 +21,10 @@ class HealthEndpointTest {
 
     @Autowired
     private TestRestTemplate http;
+
+    // Stands for MongoDB, so the gauge is read without waiting for a server selection timeout.
+    @MockitoBean
+    private OrderRepositoryPort repository;
 
     @Test
     void healthIsUpAtThePlatformStandardPath() {
@@ -41,6 +48,11 @@ class HealthEndpointTest {
         ResponseEntity<String> response = http.getForEntity("/prometheus", String.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).contains("# HELP");
+        String body = response.getBody();
+        assertThat(body).contains("# HELP");
+        assertThat(Arrays.stream(body.split("\\R")).filter(l -> l.startsWith("orders_publication_pending")))
+                .singleElement().asString().doesNotContain("{");
+        assertThat(body).doesNotContain("ORD-").doesNotContain("CLI-").doesNotContain("orderId")
+                .doesNotContain("clientId");
     }
 }

@@ -4,16 +4,16 @@ groups:
   - name: order-processor
     rules:
       - alert: OrdersPublicationPending
-        # A result is persisted (PENDING) before it is published and confirmed within milliseconds. Anything still
-        # PENDING for 60 s means the publication is stuck or the redelivery that completes it is not happening.
+        # The gauge already counts only results PENDING for more than 60 s (Annex B, "alguno supera 60 s"); a younger
+        # PENDING is normal operation and never reaches it. `for` just absorbs a single odd scrape.
         expr: orders_publication_pending > 0
-        for: 60s
+        for: 30s
         labels:
           severity: critical
         annotations:
           summary: "Persisted orders are not being published"
           description: >-
-            {{ $value }} result(s) have been PENDING publication for over 60 s. Check Kafka availability and the
+            {{ $value }} result(s) persisted over 60 s ago are still PENDING publication. Check Kafka availability and the
             order-processor logs (events PERSISTED without PUBLISHED); see "Cómo investigar un pedido" in
             docs/architecture-proposal.md, Annex B.
       - alert: OrdersPublicationPendingUnknown

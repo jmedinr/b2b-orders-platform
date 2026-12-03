@@ -7,6 +7,7 @@ import com.b2b.orders.domain.model.OrderStatus;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.PublicationState;
 import com.b2b.orders.domain.model.StoredResult;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -25,8 +26,9 @@ public class InMemoryOrderRepository implements OrderRepositoryPort {
     }
 
     @Override
-    public long countPendingPublications() {
-        return byOrderId.values().stream().filter(e -> e.publication() == PublicationState.PENDING).count();
+    public long countPendingPublications(Instant processedBefore) {
+        return byOrderId.values().stream().filter(e -> e.publication() == PublicationState.PENDING
+                && e.processed().processedAt().isBefore(processedBefore)).count();
     }
 
     @Override

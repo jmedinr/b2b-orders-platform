@@ -2,6 +2,7 @@ package com.b2b.orders.application.port.out;
 
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.StoredResult;
+import java.time.Instant;
 import java.util.Optional;
 
 public interface OrderRepositoryPort {
@@ -24,6 +25,9 @@ public interface OrderRepositoryPort {
     /** Marks the publication as confirmed, only if the stored result still carries {@code resultEventId}. */
     void markPublished(String orderId, String resultEventId);
 
-    /** Results persisted whose publication is not confirmed yet (operational gauge, never used to decide). */
-    long countPendingPublications();
+    /**
+     * Results whose publication is still PENDING although they were processed before {@code processedBefore}
+     * (operational gauge, never used to decide).
+     */
+    long countPendingPublications(Instant processedBefore);
 }

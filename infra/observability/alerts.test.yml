@@ -1,0 +1,65 @@
+# promtool test rules infra/observability/alerts.test.yml
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    name: sustained load without stuck orders does not alert
+    input_series:
+      - series: 'orders_publication_pending'
+        values: '0+0x80'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OrdersPublicationPending
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: OrdersPublicationPendingUnknown
+        exp_alerts: []
+  - interval: 15s
+    name: an order stuck over 60 s alerts once the short wait has passed
+    input_series:
+      - series: 'orders_publication_pending'
+        values: '0+0x10 1+0x70'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OrdersPublicationPending
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OrdersPublicationPending
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Persisted orders are not being published"
+              description: "1 result(s) persisted over 60 s ago are still PENDING publication. Check Kafka availability and the order-processor logs (events PERSISTED without PUBLISHED); see \"Cómo investigar un pedido\" in docs/architecture-proposal.md, Annex B."
+  - interval: 15s
+    name: NaN gauge raises the secondary alert, not the primary one
+    input_series:
+      - series: 'orders_publication_pending'
+        values: 'NaN+0x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OrdersPublicationPending
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OrdersPublicationPendingUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Pending publications cannot be measured"
+              description: "orders_publication_pending is NaN or missing for 5 minutes: MongoDB unreachable or no scrape."
+  - interval: 15s
+    name: a missing gauge raises the secondary alert
+    input_series:
+      - series: 'up{job="order-processor"}'
+        values: '1+0x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OrdersPublicationPendingUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Pending publications cannot be measured"
+              description: "orders_publication_pending is NaN or missing for 5 minutes: MongoDB unreachable or no scrape."

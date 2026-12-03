@@ -18,6 +18,7 @@ import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.Updates;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -112,8 +113,9 @@ public class MongoOrderRepository implements OrderRepositoryPort {
     }
 
     @Override
-    public long countPendingPublications() {
-        return orders.countDocuments(Filters.eq(PUBLICATION_STATUS, PublicationState.PENDING.name()),
+    public long countPendingPublications(Instant processedBefore) {
+        return orders.countDocuments(Filters.and(Filters.eq(PUBLICATION_STATUS, PublicationState.PENDING.name()),
+                Filters.lt(PROCESSED_AT, Date.from(processedBefore))),
                 new CountOptions().maxTime(PENDING_COUNT_TIMEOUT_MS, TimeUnit.MILLISECONDS));
     }
 

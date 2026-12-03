@@ -88,6 +88,8 @@ class OrderFailuresE2EIT extends AbstractE2EIT {
         ConsumerRecord<byte[], byte[]> dead = recordsFor(DLT, "ORD-TRANSIENT-1", 1).getFirst();
         assertThat(header(dead, "x-error-category")).isEqualTo("EXTERNAL_TRANSIENT_EXHAUSTED");
         assertDltContract(dead, "ORD-TRANSIENT-1", "evt-transient-1", payload);
+        assertThat(apis.countRequestsMatching(getRequestedFor(urlPathEqualTo("/clients/CLI-DOWN")).build()).getCount())
+                .isEqualTo(3);
         Document document = stored("ORD-TRANSIENT-1");
         assertThat(document.getString("status")).isEqualTo("TECHNICAL_FAILURE");
         assertThat(document.get("publication", Document.class).getString("status")).isEqualTo("NOT_REQUIRED");
@@ -116,7 +118,8 @@ class OrderFailuresE2EIT extends AbstractE2EIT {
         String resultEventId = resultFor("ORD-PENDING-1").get("eventId").asText();
         await().atMost(WAIT).untilAsserted(() -> assertThat(
                 stored("ORD-PENDING-1").get("publication", Document.class).getString("status")).isEqualTo("PUBLISHED"));
-        update("ORD-PENDING-1", new Document("publication.status", "PENDING").append("publication.publishedAt", null));
+        update("ORD-PENDING-1", new Document("publication.status", "PENDING").append("publication.publishedAt", null)
+                .append("processedAt", java.util.Date.from(java.time.Instant.now().minusSeconds(120))));
         int callsBefore = apis.getAllServeEvents().size();
         assertThat(meters.get("orders_publication_pending").gauge().value()).isEqualTo(1.0);
 
