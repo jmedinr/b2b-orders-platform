@@ -162,7 +162,7 @@ cmd_production() {
   version="$(version_of "$ref")"
   for svc in $SERVICES; do
     docker image inspect "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 \
-      || die "the code of '${ref}' (version ${version}) has not passed staging; run ./run.sh staging on it first"
+      || die "the code of '${ref}' (version ${version}) has not passed staging; run ./run.sh staging and then ./run.sh e2e staging on it first"
     # Deploy the verified tag itself: it only ever points at the image that passed staging.
     export "$(image_var "$svc")=$(verified_tag "$svc" "$version")"
   done

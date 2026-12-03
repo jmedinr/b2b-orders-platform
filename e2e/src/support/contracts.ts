@@ -39,9 +39,10 @@ export function createContractValidators(contractsDir: string) {
   for (const file of [PROBLEM_SCHEMA_PATH, PRODUCTS_API_SPEC_PATH]) {
     const document = loadDocument(contractsDir, file);
     documents.set(file, document);
+    // OpenAPI keeps schemas under components/schemas; strict Ajv only knows the JSON Schema container $defs.
     ajv.addSchema({
       $id: file,
-      components: { schemas: document.components.schemas },
+      $defs: document.components.schemas,
     });
   }
 
@@ -50,7 +51,7 @@ export function createContractValidators(contractsDir: string) {
     schema: string,
     options: { closed: boolean } = { closed: false },
   ): SchemaValidator => {
-    const validate = ajv.getSchema(`${file}#/components/schemas/${schema}`);
+    const validate = ajv.getSchema(`${file}#/$defs/${schema}`);
     const declared =
       documents.get(file)?.components.schemas[schema]?.properties;
     if (!validate || !declared) {
