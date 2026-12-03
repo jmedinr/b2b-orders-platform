@@ -2,8 +2,10 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Server } from 'node:http';
 import { AppModule } from './app.module';
+import { APP_OPTIONS } from './common/app-options';
+import { configureApp } from './common/configure-app';
+import { warnIfFaultInjectionEnabled } from './faults/fault-injection-warning';
 import { AppConfig, loadConfig, SERVICE_NAME } from './config';
-import { applyHttpHardening } from './http-hardening';
 import { ServiceJsonLogger } from './logging/service-json-logger';
 
 /** Node defaults (60s headers, 300s request) are too lax for an internal API that answers in milliseconds. */
@@ -15,10 +17,12 @@ async function bootstrap(): Promise<void> {
   const config = loadConfig();
   const logger = new ServiceJsonLogger(SERVICE_NAME);
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger,
-  });
-  applyHttpHardening(app);
+  const app = await NestFactory.create<NestExpressApplication>(
+    AppModule.forRoot(config),
+    { ...APP_OPTIONS, logger },
+  );
+  configureApp(app);
+  warnIfFaultInjectionEnabled(config, logger);
 
   // useProcessExit: Node runs as PID 1 in the container, where a re-raised signal without a handler is ignored.
   app.enableShutdownHooks(undefined, { useProcessExit: true });

@@ -1,45 +1,59 @@
+# GENERATED from the clients-api code (NestJS decorators) by `./run.sh openapi`. Do not edit by hand:
+# change the code and export again. CI fails if this file differs from the code (ADR-003).
 openapi: 3.1.0
-info:
-  title: Clients API
-  version: 1.0.0
-  description: |
-    Distributor identity and commercial/fiscal profile. Owner: clients-api team.
-    Tax identifiers, addresses, contacts and credit data are internal and are never part of this contract.
-
-    Compatibility: additive, optional fields keep v1. Incompatible changes ship as /v2 in parallel
-    (expand and contract). Consumers must ignore unknown fields.
-# No authentication between internal services in the local environment (assumption S14).
-# Production: mTLS / service mesh identity. Declared explicitly so it is a decision, not an omission.
-security: []
-servers:
-  - url: http://localhost:8082
 paths:
+  /health:
+    get:
+      operationId: health
+      parameters: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+      summary: Liveness check
   /clients/{clientId}:
     get:
       operationId: getClient
-      summary: Get a distributor by id
       parameters:
         - name: clientId
-          in: path
           required: true
-          description: |
-            Validation is intentionally lenient (charset and length only). A strict format would turn
-            future valid ids into 400s, which consumers treat as a definitive technical error.
+          in: path
+          description: Validation is intentionally lenient (charset and length only). A strict format would turn future valid ids into 400s, which consumers treat as a definitive technical error.
           schema:
-            type: string
             minLength: 1
             maxLength: 64
-            pattern: "^[A-Za-z0-9_-]+$"
-        - $ref: "./common/problem.yaml#/components/parameters/XCorrelationId"
-        - $ref: "./common/problem.yaml#/components/parameters/XOrderId"
+            pattern: ^[A-Za-z0-9_-]+$
+            example: CLI-99821
+            type: string
+        - name: X-Correlation-Id
+          in: header
+          description: Propagated correlation identifier. order-processor sends the incoming eventId.
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+        - name: X-Order-Id
+          in: header
+          description: Order being processed, for log correlation only. Has no effect on the response.
+          required: false
+          schema:
+            type: string
+            maxLength: 64
       responses:
-        "200":
+        '200':
           description: Client found.
           headers:
-            X-Correlation-Id: { $ref: "./common/problem.yaml#/components/headers/XCorrelationId" }
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Client" }
+              schema:
+                $ref: '#/components/schemas/Client'
               example:
                 clientId: CLI-99821
                 name: Distribuidora Central
@@ -47,60 +61,193 @@ paths:
                 segment: WHOLESALE
                 taxRegime: GENERAL
                 market: MX
-        "400": { $ref: "./common/problem.yaml#/components/responses/BadRequest" }
-        "404":
-          description: |
-            Business not-found, `code` = CLIENT_NOT_FOUND. A 404 without this code is NOT a business answer.
+        '400':
+          description: Invalid request parameters (code INVALID_PARAMETER). Definitive, never retried.
           headers:
-            X-Correlation-Id: { $ref: "./common/problem.yaml#/components/headers/XCorrelationId" }
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
           content:
             application/problem+json:
-              schema: { $ref: "./common/problem.yaml#/components/schemas/Problem" }
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Business not-found, `code` = CLIENT_NOT_FOUND. A 404 without this code is NOT a business answer.
+          headers:
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
               example:
-                type: "urn:b2b-orders:problem:client-not-found"
+                type: urn:b2b-orders:problem:client-not-found
                 title: Client not found
                 status: 404
                 detail: Client CLI-00000 does not exist
                 instance: /clients/CLI-00000
                 code: CLIENT_NOT_FOUND
                 correlationId: 01J8ZP6M5E4RH0K7Y2N9A3TQWX
-                timestamp: "2026-09-18T15:42:10Z"
-        "429": { $ref: "./common/problem.yaml#/components/responses/TooManyRequests" }
-        "500": { $ref: "./common/problem.yaml#/components/responses/InternalError" }
-        "503": { $ref: "./common/problem.yaml#/components/responses/ServiceUnavailable" }
-  /health:
-    get:
-      operationId: health
-      summary: Liveness check
-      responses:
-        "200":
-          description: Service is up.
-          content:
-            application/json:
+                timestamp: '2026-09-18T15:42:10Z'
+        '429':
+          description: Temporary rate limit. Retryable; honour Retry-After when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait or an HTTP-date (RFC 9110). Consumers cap the wait at 2 s.
               schema:
-                type: object
-                required: [status]
-                properties:
-                  status: { type: string, enum: [UP] }
+                oneOf:
+                  - type: integer
+                    minimum: 0
+                  - type: string
+                    description: HTTP-date, e.g. "Wed, 21 Oct 2026 07:28:00 GMT"
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: Unexpected server error. Treated as transient and retryable.
+          headers:
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Temporarily unavailable. Retryable; honour Retry-After when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait or an HTTP-date (RFC 9110). Consumers cap the wait at 2 s.
+              schema:
+                oneOf:
+                  - type: integer
+                    minimum: 0
+                  - type: string
+                    description: HTTP-date, e.g. "Wed, 21 Oct 2026 07:28:00 GMT"
+            X-Correlation-Id:
+              description: Correlation identifier echoed back (or generated when absent).
+              schema:
+                type: string
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      summary: Get a distributor by id
+info:
+  title: Clients API
+  description: |
+    Distributor identity and commercial/fiscal profile. Owner: clients-api team.
+    Tax identifiers, addresses, contacts and credit data are internal and are never part of this contract.
+
+    Compatibility: additive, optional fields keep v1. Incompatible changes ship as /v2 in parallel
+    (expand and contract). Consumers must ignore unknown fields.
+
+    No authentication between internal services in the local environment (assumption S14).
+    Production: mTLS / service mesh identity. Declared explicitly (`security: []`) so it is a decision, not an omission.
+  version: 1.0.0
+  contact: {}
+tags: []
+servers:
+  - url: http://localhost:8082
 components:
   schemas:
-    Client:
+    Health:
       type: object
-      required: [clientId, name, status, segment, taxRegime, market]
       properties:
-        clientId: { type: string }
-        name: { type: string }
         status:
           type: string
-          enum: [ACTIVE, BLOCKED]
+          enum:
+            - UP
+      required:
+        - status
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+          description: URN identifying the problem type.
+          example: urn:b2b-orders:problem:client-not-found
+        title:
+          type: string
+          description: Short, human-readable summary. Stable per `type`.
+        status:
+          type: integer
+          description: HTTP status code, repeated for convenience.
+        detail:
+          type: string
+          description: Human-readable explanation for this occurrence. Never contains secrets or PII.
+        instance:
+          type: string
+          description: Request path that produced the problem.
+        code:
+          type: string
+          description: 'Stable machine-readable error code. Consumers branch on `code`, never on `title` or `detail`. Codes of this API: INVALID_PARAMETER, CLIENT_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE, REQUEST_REJECTED.'
+          example: CLIENT_NOT_FOUND
+        correlationId:
+          type: string
+          description: Value of the incoming X-Correlation-Id header, or a generated one.
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - type
+        - title
+        - status
+        - code
+        - correlationId
+        - timestamp
+      additionalProperties: true
+    Client:
+      type: object
+      properties:
+        clientId:
+          type: string
+          example: CLI-99821
+        name:
+          type: string
+          example: Distribuidora Central
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - BLOCKED
+          example: ACTIVE
         segment:
           type: string
-          enum: [WHOLESALE, RETAIL]
+          enum:
+            - WHOLESALE
+            - RETAIL
+          example: WHOLESALE
         taxRegime:
           type: string
-          enum: [GENERAL, SIMPLIFIED, EXEMPT]
+          enum:
+            - GENERAL
+            - SIMPLIFIED
+            - EXEMPT
+          example: GENERAL
           description: A new value is a breaking change for consumers that compute taxes.
         market:
           type: string
-          enum: [MX, CO, PE]
+          enum:
+            - MX
+            - CO
+            - PE
+          example: MX
+      required:
+        - clientId
+        - name
+        - status
+        - segment
+        - taxRegime
+        - market
       additionalProperties: true
+security: []

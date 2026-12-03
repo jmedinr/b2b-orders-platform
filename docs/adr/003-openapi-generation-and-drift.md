@@ -149,6 +149,20 @@ ese esquema común, para que los tres no diverjan.
   CI usa esa imagen fijada por *digest* y conserva ambos canarios: una actualización de la herramienta que pierda
   soporte de 3.1 se detecta igual. Si eso ocurre, la alternativa es exportar en 3.0.3 (Huma ofrece una salida
   degradada a 3.0, a confirmar en la versión fijada).
+- **Ajustes de `@nestjs/swagger` 11.4.8** para cumplir el contrato acordado, cada uno cubierto por una prueba:
+  - La versión de OpenAPI se fija con `DocumentBuilder.setOpenAPIVersion('3.1.0')`; la librería solo cambia la
+    etiqueta, y el subconjunto que usamos (sin `nullable`) es válido en 3.1. `oasdiff` y Redocly lo aceptan.
+  - Añade por defecto una etiqueta por controlador (`autoTagControllers: false`) y prefija el `operationId` con el
+    nombre del controlador (`operationIdFactory`).
+  - No hay opción de clase para `additionalProperties: true`, que el contrato exige para tolerar campos nuevos:
+    se fija al construir el documento. `security: []` se fija igual.
+  - No genera `components/responses` ni `$ref` a `common/problem.yaml`: cada operación declara sus errores en línea
+    con el mismo esquema `Problem`. La equivalencia con el estándar común la prueba un test que valida los errores
+    reales contra `common/problem.yaml`.
+
+  *Resuelto en la Fase 1 con `@nestjs/swagger` 11.4.8*: la primera exportación no tiene cambios incompatibles frente
+  al contrato escrito a mano (`scripts/check-openapi-breaking.sh origin/release`); quedan diferencias de
+  documentación (respuestas en línea, ejemplos por propiedad).
 - El formato del YAML lo decide el generador: los *diffs* pueden ser ruidosos (orden, estilo), aunque no haya cambio
   semántico. `oasdiff` es el juez del significado; `git diff` solo detecta que algo cambió.
 - `clients-api` y `products-api` pueden emitir versiones de OpenAPI distintas (3.0 frente a 3.1).

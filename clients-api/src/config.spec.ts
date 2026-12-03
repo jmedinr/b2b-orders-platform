@@ -2,13 +2,18 @@ import { loadConfig } from './config';
 
 describe('loadConfig', () => {
   it('uses port 8082 and a 10s shutdown timeout by default', () => {
-    expect(loadConfig({})).toEqual({ port: 8082, shutdownTimeoutMs: 10_000 });
+    expect(loadConfig({})).toEqual({
+      port: 8082,
+      shutdownTimeoutMs: 10_000,
+      faultInjectionEnabled: false,
+    });
   });
 
   it('reads PORT and SHUTDOWN_TIMEOUT from the environment', () => {
     expect(loadConfig({ PORT: '9000', SHUTDOWN_TIMEOUT: '3s' })).toEqual({
       port: 9000,
       shutdownTimeoutMs: 3_000,
+      faultInjectionEnabled: false,
     });
   });
 
@@ -26,6 +31,27 @@ describe('loadConfig', () => {
     (timeout) => {
       expect(() => loadConfig({ SHUTDOWN_TIMEOUT: timeout })).toThrow(
         /SHUTDOWN_TIMEOUT must be/,
+      );
+    },
+  );
+
+  it('keeps fault injection off unless explicitly enabled', () => {
+    expect(
+      loadConfig({ FAULT_INJECTION_ENABLED: '' }).faultInjectionEnabled,
+    ).toBe(false);
+    expect(
+      loadConfig({ FAULT_INJECTION_ENABLED: 'false' }).faultInjectionEnabled,
+    ).toBe(false);
+    expect(
+      loadConfig({ FAULT_INJECTION_ENABLED: 'true' }).faultInjectionEnabled,
+    ).toBe(true);
+  });
+
+  it.each(['TRUE', 'True', '1', 'yes', 'ture', ' true'])(
+    'rejects FAULT_INJECTION_ENABLED "%s": a typo must stop the service, not flip the feature',
+    (value) => {
+      expect(() => loadConfig({ FAULT_INJECTION_ENABLED: value })).toThrow(
+        /FAULT_INJECTION_ENABLED must be true or false/,
       );
     },
   );

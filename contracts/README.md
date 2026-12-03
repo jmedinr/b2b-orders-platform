@@ -144,7 +144,9 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 - **Local:** `./run.sh openapi` regenera las especificaciones desde el código. No se editan a mano.
   - `products-api.yaml`: **generada** desde los tipos de Huma (Fase 1). Una prueba del servicio falla si difiere
     del código.
-  - `clients-api.yaml`: aún escrita a mano; se genera en cuanto `clients-api` implemente su endpoint.
+  - `clients-api.yaml`: **generada** desde los DTOs y decoradores de NestJS (`@nestjs/swagger`, formato 3.1.0). Una
+    prueba del servicio falla si difiere del código, y otra valida las respuestas reales contra ella.
+    `./run.sh openapi` ya no se limita a `products-api`: exporta también esta (`npm run openapi:export`).
 - **Revisión:** el cambio aparece en `git diff` y requiere la aprobación del propietario y del consumidor.
 - **Excepción:** `common/problem.yaml` sigue escrito a mano, porque es el estándar transversal contra el que se
   validan los errores de todos los servicios.

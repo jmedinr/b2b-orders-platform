@@ -33,6 +33,34 @@ describe('ServiceJsonLogger', () => {
     expect(line).not.toHaveProperty('pid');
   });
 
+  it('puts the fields of a structured message at the top level', () => {
+    const line = captureStdout(() =>
+      new ServiceJsonLogger('clients-api').log(
+        { message: 'request completed', correlationId: 'c-1', status: 200 },
+        'AccessLog',
+      ),
+    );
+
+    expect(line).toMatchObject({
+      message: 'request completed',
+      correlationId: 'c-1',
+      status: 200,
+      context: 'AccessLog',
+    });
+  });
+
+  it('never lets a field overwrite the platform keys', () => {
+    const line = captureStdout(() =>
+      new ServiceJsonLogger('clients-api').log({
+        message: 'm',
+        service: 'evil',
+        level: 'FATAL',
+      }),
+    );
+
+    expect(line).toMatchObject({ service: 'clients-api', level: 'INFO' });
+  });
+
   it('maps Nest levels to platform levels', () => {
     const line = captureStdout(() =>
       new ServiceJsonLogger('clients-api').warn('careful', 'Test'),
