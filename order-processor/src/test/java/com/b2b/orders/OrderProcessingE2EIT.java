@@ -72,9 +72,10 @@ class OrderProcessingE2EIT extends AbstractE2EIT {
         publish("ORD-MX-000149", event("ORD-MX-000149", "evt-log-1", 1, "CLI-99821"));
 
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(eventsOf(output, "ORD-MX-000149"))
-                .extracting(line -> line.get("event").asText())
+                .extracting(line -> line.get("event").asText()).filteredOn(event -> !"EXTERNAL_CALL".equals(event))
                 .containsExactly("RECEIVED", "ENRICHED", "DECIDED", "PERSISTED", "PUBLISHED"));
-        List<JsonNode> lines = eventsOf(output, "ORD-MX-000149");
+        List<JsonNode> lines = eventsOf(output, "ORD-MX-000149").stream()
+                .filter(line -> !"EXTERNAL_CALL".equals(line.get("event").asText())).toList();
         assertThat(lines).allSatisfy(line -> {
             assertThat(line.get("eventId").asText()).isEqualTo("evt-log-1");
             assertThat(line.get("correlationId").asText()).isEqualTo("evt-log-1");
@@ -83,6 +84,30 @@ class OrderProcessingE2EIT extends AbstractE2EIT {
             assertThat(line.toString()).doesNotContain("Distribuidora").doesNotContain("CLI-99821");
         });
         assertThat(lines.get(2).get("message").asText()).isEqualTo("decision status=APPROVED");
+        assertThat(lines).allSatisfy(line -> {
+            assertThat(line.get("topic").asText()).isEqualTo(CREATED);
+            assertThat(line.get("service").asText()).isEqualTo("order-processor");
+            assertThat(line.get("level").asText()).isNotBlank();
+            assertThat(line.get("timestamp").asText()).isNotBlank();
+        });
+    }
+
+    @Test
+    void should_log_every_external_call_with_target_status_attempt_and_duration_and_nothing_sensitive(
+            CapturedOutput output) throws Exception {
+        stubApis("CLI-99821", "ACTIVE");
+
+        publish("ORD-MX-000150", event("ORD-MX-000150", "evt-log-2", 1, "CLI-99821"));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(eventsOf(output, "ORD-MX-000150"))
+                .extracting(line -> line.get("event").asText()).contains("PUBLISHED"));
+        List<JsonNode> calls = eventsOf(output, "ORD-MX-000150").stream()
+                .filter(line -> "EXTERNAL_CALL".equals(line.get("event").asText())).toList();
+        assertThat(calls).hasSize(3).allSatisfy(call -> assertThat(call.get("message").asText())
+                .matches("external call target=(CLIENTS_API|PRODUCTS_API) attempt=1 status=200 durationMs=[0-9]+"));
+        assertThat(output.getAll()).doesNotContain("Distribuidora").doesNotContain("mongodb://")
+                .doesNotContain(MONGO.getConnectionString()).doesNotContain("\"unitPrice\"")
+                .doesNotContain("at com.b2b.orders");
     }
 
     private static List<JsonNode> eventsOf(CapturedOutput output, String orderId) {

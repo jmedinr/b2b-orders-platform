@@ -20,7 +20,7 @@ class PublicationPendingMetricsTest {
 
     private double gauge() {
         new PublicationPendingMetrics(repository, Clock.fixed(NOW, ZoneOffset.UTC)).bindTo(registry);
-        return registry.get(PublicationPendingMetrics.NAME).gauge().value();
+        return registry.get(MetricNames.PUBLICATION_PENDING).gauge().value();
     }
 
     @Test

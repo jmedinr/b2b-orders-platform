@@ -1,4 +1,4 @@
-package com.b2b.orders.domain.failure;
+package com.b2b.orders.application.port.out;
 
 /**
  * An internal API failed in a way that may heal (429, 500, 502, 503, 504, timeout, connection refused, per-order

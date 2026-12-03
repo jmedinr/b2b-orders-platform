@@ -13,7 +13,8 @@ public record ProcessedOrder(
         Decision decision,
         Instant receivedAt,
         Instant processedAt,
-        Optional<String> resultEventId) {
+        Optional<String> resultEventId,
+        MessageTrace trace) {
 
     public OrderStatus status() {
         return decision.status();

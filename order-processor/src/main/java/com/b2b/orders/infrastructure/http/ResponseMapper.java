@@ -8,8 +8,8 @@ import static com.b2b.orders.infrastructure.http.ApiContract.STATUS_NOT_FOUND;
 import static com.b2b.orders.infrastructure.http.ApiContract.STATUS_OK;
 import static com.b2b.orders.infrastructure.http.ApiContract.TRANSIENT_STATUSES;
 
-import com.b2b.orders.domain.failure.ExternalDefinitiveException;
-import com.b2b.orders.domain.failure.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalDefinitiveException;
+import com.b2b.orders.application.port.out.ExternalTarget;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;

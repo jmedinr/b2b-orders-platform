@@ -6,6 +6,7 @@ import com.b2b.orders.domain.model.Currency;
 import com.b2b.orders.domain.model.Decision;
 import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.model.Market;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;
 import com.b2b.orders.domain.model.OrderTotals;
@@ -26,9 +27,10 @@ import java.util.Optional;
 /** Results with the figures of the challenge's output example (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11 are not reused). */
 public final class ResultFixtures {
 
-    static final Instant OCCURRED_AT = Instant.parse("2026-09-18T15:42:10Z");
-    static final Instant RECEIVED_AT = Instant.parse("2026-09-18T15:42:10.512Z");
-    static final Instant PROCESSED_AT = Instant.parse("2026-09-18T15:42:10.947Z");
+    public static final Instant OCCURRED_AT = Instant.parse("2026-09-18T15:42:10Z");
+    public static final Instant RECEIVED_AT = Instant.parse("2026-09-18T15:42:10.512Z");
+    public static final Instant PROCESSED_AT = Instant.parse("2026-09-18T15:42:10.947Z");
+    static final MessageTrace TRACE = new MessageTrace("evt-1", "orders.created.v1", 1, 4521L);
     private static final Client CLIENT = new Client("CLI-99821", ClientStatus.ACTIVE, Segment.WHOLESALE,
             TaxRegime.GENERAL, Market.MX);
 
@@ -47,18 +49,18 @@ public final class ResultFixtures {
                 new BigDecimal("826.44"), new BigDecimal("132.23"), new BigDecimal("958.67"));
         return new ProcessedOrder(order(orderId, eventId, version), Optional.of(CLIENT),
                 new Decision.Approved(new PricedOrder(List.of(line), totals)), RECEIVED_AT, PROCESSED_AT,
-                Optional.of("out-" + eventId));
+                Optional.of("out-" + eventId), TRACE);
     }
 
     public static ProcessedOrder rejected(String orderId, String eventId, long version) {
         return new ProcessedOrder(order(orderId, eventId, version), Optional.of(CLIENT),
                 new Decision.Rejected(new RejectionReason(ReasonCode.CLIENT_BLOCKED, "Client is blocked", List.of())),
-                RECEIVED_AT, PROCESSED_AT, Optional.of("out-" + eventId));
+                RECEIVED_AT, PROCESSED_AT, Optional.of("out-" + eventId), TRACE);
     }
 
     public static ProcessedOrder failure(String orderId, String eventId, long version) {
         return new ProcessedOrder(order(orderId, eventId, version), Optional.empty(),
                 new Decision.TechnicalFailure(FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED, "PRODUCTS_API unavailable"),
-                RECEIVED_AT, PROCESSED_AT, Optional.empty());
+                RECEIVED_AT, PROCESSED_AT, Optional.empty(), TRACE);
     }
 }

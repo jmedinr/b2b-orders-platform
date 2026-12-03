@@ -1,5 +1,6 @@
 package com.b2b.orders.infrastructure.kafka;
 
+import com.b2b.orders.application.port.out.TransientInfrastructureException;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -22,7 +23,7 @@ final class KafkaSend {
             throw new KafkaPublishException("no confirmation within " + timeout, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new KafkaPublishException("interrupted while waiting for the broker", e);
+            throw new TransientInfrastructureException("interrupted while waiting for the broker: the process is stopping", e);
         }
     }
 }

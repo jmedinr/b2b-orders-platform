@@ -1,4 +1,4 @@
-package com.b2b.orders.domain.failure;
+package com.b2b.orders.application.port.out;
 
 /**
  * An internal API answered in a way retrying cannot fix (400, 401, 403, 404 without the contract body, unreadable

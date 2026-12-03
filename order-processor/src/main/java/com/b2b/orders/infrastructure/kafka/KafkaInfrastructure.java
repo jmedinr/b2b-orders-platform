@@ -2,6 +2,7 @@ package com.b2b.orders.infrastructure.kafka;
 
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
+import com.b2b.orders.application.port.out.ProcessingMetrics;
 import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
@@ -38,9 +39,10 @@ public final class KafkaInfrastructure {
     }
 
     public static OrderCreatedListener listener(ProcessOrderUseCase useCase, KafkaTemplate<String, byte[]> template,
-            OrderKafkaProperties properties, IdGeneratorPort ids, Clock clock) {
+            OrderKafkaProperties properties, IdGeneratorPort ids, ProcessingMetrics metrics, Clock clock) {
         return new OrderCreatedListener(useCase, new OrderCreatedParser(),
-                new DeadLetterPublisher(template, properties, clock), ids, properties.maxPayloadBytes());
+                new DeadLetterPublisher(template, properties, metrics, clock), ids,
+                properties.maxPayloadBytes());
     }
 
     public static KafkaResultPublisher resultPublisher(KafkaTemplate<String, byte[]> template,
@@ -55,14 +57,14 @@ public final class KafkaInfrastructure {
      */
     public static ConcurrentKafkaListenerContainerFactory<byte[], byte[]> containerFactory(
             OrderKafkaProperties properties, KafkaTemplate<String, byte[]> template, IdGeneratorPort ids,
-            Clock clock) {
+            ProcessingMetrics metrics, Clock clock) {
         ConcurrentKafkaListenerContainerFactory<byte[], byte[]> factory = new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(consumerFactory(properties));
         factory.setConcurrency(properties.concurrency());
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
         factory.getContainerProperties().setDeliveryAttemptHeader(true);
         factory.setCommonErrorHandler(KafkaErrorHandling.create(properties, new OrderCreatedParser(),
-                new DeadLetterPublisher(template, properties, clock), ids));
+                new DeadLetterPublisher(template, properties, metrics, clock), ids));
         return factory;
     }
 

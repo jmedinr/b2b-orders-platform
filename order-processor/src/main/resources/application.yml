@@ -1,6 +1,9 @@
 spring:
   application:
     name: order-processor
+  jackson:
+    generator:
+      write-bigdecimal-as-plain: true   # money as plain decimals, like the published events
   threads:
     virtual:
       enabled: true          # ADR-001: virtual threads for I/O-bound work
@@ -17,6 +20,10 @@ order-processor:
     retry-after-cap: ${HTTP_RETRY_AFTER_CAP:2s}
     order-budget: ${ORDER_HTTP_BUDGET:10s}
     max-concurrent-product-calls: ${MAX_CONCURRENT_PRODUCT_CALLS:8}
+  cache:
+    products:
+      ttl: ${PRODUCT_CACHE_TTL:60s}        # 0s disables; a changed product is seen stale for at most one TTL
+      max-size: ${PRODUCT_CACHE_MAX_SIZE:10000}
   mongodb:
     uri: ${MONGODB_URI:mongodb://mongodb:27017/?replicaSet=rs0}
     database: ${MONGODB_DATABASE:orders}
@@ -32,6 +39,19 @@ order-processor:
 
 server:
   port: ${PORT:8080}
+  max-http-request-header-size: 16KB
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-exception: false
+    include-binding-errors: never
+  tomcat:
+    connection-timeout: 5s
+    max-http-form-post-size: 8KB
+    max-swallow-size: 64KB
+    threads:
+      max: 50
+    accept-count: 100
   # graceful shutdown is the default since Spring Boot 3.4: in-flight requests drain on SIGTERM
 
 management:

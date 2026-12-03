@@ -35,17 +35,20 @@ class ProductConcurrencyTest {
             peak.accumulateAndGet(now, Math::max);
             try {
                 Thread.sleep(HANDLING_MILLIS);
-                String id = exchange.getRequestURI().getPath().substring("/products/".length());
-                reply(exchange, productJson(id, "ACTIVE", "STANDARD"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                return;
             } finally {
+                // Left before the answer goes out: the client frees its permit as soon as it reads it, so decrementing
+                // afterwards would count a request that already finished as still in flight.
                 inFlight.decrementAndGet();
             }
+            String id = exchange.getRequestURI().getPath().substring("/products/".length());
+            reply(exchange, productJson(id, "ACTIVE", "STANDARD"));
         });
         server.start();
         try (HttpEnrichmentAdapter adapter = new HttpEnrichmentAdapter(
-                settings("http://127.0.0.1:" + server.getAddress().getPort()))) {
+                settings("http://127.0.0.1:" + server.getAddress().getPort()), ProductCache.PASS_THROUGH)) {
             Enrichment result = adapter.enrich(orderWithProducts(100));
 
             assertThat(result.products()).hasSize(100);
