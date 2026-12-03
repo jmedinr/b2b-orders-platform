@@ -103,7 +103,7 @@ class KafkaAdaptersIT {
 
     private OrderKafkaProperties properties() {
         return new OrderKafkaProperties(KAFKA.getBootstrapServers(), group, created, processed, dlt, 1, true, 3,
-                Duration.ofMillis(300_000), 1_048_576, Duration.ofSeconds(5), Duration.ofSeconds(12),
+                Duration.ofMillis(300_000), 1_048_576, 262_144, Duration.ofSeconds(5), Duration.ofSeconds(12),
                 Duration.ofSeconds(15), Duration.ofSeconds(5), Duration.ofMillis(200), Duration.ofSeconds(1),
                 Duration.ofMillis(100), 3);
     }
@@ -276,6 +276,34 @@ class KafkaAdaptersIT {
         assertThat(dead).extracting(r -> header(r, "x-error-category")).containsExactly("VERSION_CONFLICT",
                 "EXTERNAL_TRANSIENT_EXHAUSTED", "EXTERNAL_DEFINITIVE_ERROR");
         assertCommitted(3);
+    }
+
+    @Test
+    void should_send_an_oversized_payload_to_the_dlt_without_parsing_it() throws Exception {
+        String huge = VALID.replace("\"channel\":\"C1\"", "\"channel\":\"" + "x".repeat(300_000) + "\"");
+        send("ORD-1", huge, Map.of());
+
+        ConsumerRecord<byte[], byte[]> dead = read(dlt, 1).getFirst();
+        assertThat(header(dead, "x-error-category")).isEqualTo("VALIDATION_ERROR");
+        assertThat(header(dead, "x-error-reason")).isEqualTo("PAYLOAD_TOO_LARGE");
+        assertThat(seen).isEmpty();
+        assertCommitted(1);
+    }
+
+    @Test
+    void should_report_the_kafka_delivery_attempt_in_x_attempts_for_a_message_handled_by_the_listener() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        script = draft -> {
+            if (calls.incrementAndGet() <= 2) {
+                throw new MongoTimeoutException("no primary");
+            }
+            return ProcessingOutcome.VERSION_CONFLICT;
+        };
+        send("ORD-1", VALID, Map.of());
+
+        ConsumerRecord<byte[], byte[]> dead = read(dlt, 1).getFirst();
+        assertThat(header(dead, "x-error-category")).isEqualTo("VERSION_CONFLICT");
+        assertThat(header(dead, "x-attempts")).isEqualTo("3");
     }
 
     @Test

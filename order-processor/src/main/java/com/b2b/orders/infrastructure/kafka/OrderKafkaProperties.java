@@ -17,6 +17,7 @@ public record OrderKafkaProperties(
         @DefaultValue("3") int maxPollRecords,
         @DefaultValue("300000ms") Duration maxPollInterval,
         @DefaultValue("1048576") int maxMessageBytes,
+        @DefaultValue("262144") int maxPayloadBytes,
         @DefaultValue("5s") Duration requestTimeout,
         @DefaultValue("12s") Duration deliveryTimeout,
         @DefaultValue("15s") Duration sendTimeout,
@@ -40,6 +41,7 @@ public record OrderKafkaProperties(
         requireRange(concurrency, 1, MAX_CONCURRENCY, "concurrency");
         requireRange(maxPollRecords, 1, 500, "max-poll-records");
         requireRange(maxMessageBytes, 1024, Integer.MAX_VALUE, "max-message-bytes");
+        requireRange(maxPayloadBytes, 1024, maxMessageBytes, "max-payload-bytes");
         requireRange(unexpectedAttempts, 1, MAX_ATTEMPTS, "unexpected-attempts");
         for (Duration value : new Duration[] {maxPollInterval, requestTimeout, deliveryTimeout, sendTimeout, maxBlock,
             infraBackoffInitial, infraBackoffMax, unexpectedBackoff}) {

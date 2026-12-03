@@ -26,15 +26,16 @@ public class OrderCreatedListener {
 
     public static final String CONTAINER_FACTORY = "orderCreatedContainerFactory";
     private static final Logger LOG = LoggerFactory.getLogger(OrderCreatedListener.class);
-    private static final int FIRST_ATTEMPT = 1;
 
     private final ProcessOrderUseCase useCase;
     private final OrderCreatedParser parser;
     private final DeadLetterPublisher deadLetters;
     private final IdGeneratorPort ids;
+    private final int maxPayloadBytes;
 
     OrderCreatedListener(ProcessOrderUseCase useCase, OrderCreatedParser parser, DeadLetterPublisher deadLetters,
-            IdGeneratorPort ids) {
+            IdGeneratorPort ids, int maxPayloadBytes) {
+        this.maxPayloadBytes = maxPayloadBytes;
         this.useCase = useCase;
         this.parser = parser;
         this.deadLetters = deadLetters;
@@ -58,6 +59,10 @@ public class OrderCreatedListener {
     }
 
     private void handle(ConsumerRecord<byte[], byte[]> record, String generatedCorrelationId) {
+        if (record.value() != null && record.value().length > maxPayloadBytes) {
+            invalid(record, "PAYLOAD_TOO_LARGE", Optional.empty(), Optional.empty(), generatedCorrelationId);
+            return;
+        }
         OrderDraft draft;
         try {
             draft = parser.parse(record.value());
@@ -119,8 +124,8 @@ public class OrderCreatedListener {
 
     private void send(ConsumerRecord<byte[], byte[]> record, DltCategory category, String reason,
             Optional<String> orderId, Optional<String> eventId, String correlationId) {
-        deadLetters.send(record, new DeadLetterPublisher.Failure(category, reason, FIRST_ATTEMPT, orderId, eventId,
-                correlationId));
+        deadLetters.send(record, new DeadLetterPublisher.Failure(category, reason, DeliveryAttempt.of(record), orderId,
+                eventId, correlationId));
     }
 
     private static String reasonOf(InvalidOrderException e) {

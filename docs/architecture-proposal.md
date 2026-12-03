@@ -679,6 +679,8 @@ línea con `event` explícito:
 
 `RECEIVED → VALIDATED | INVALID → DUPLICATE | STALE | VERSION_CONFLICT → ENRICHED → DECIDED(status) → PERSISTED → PUBLISHED | DLT_SENT`
 
+`VALIDATED` no tiene línea propia: la validación ocurre en el caso de uso y la capa `application` no puede usar un *logger* (regla ArchUnit). `ENRICHED` implica que la validación pasó; un fallo se ve como `INVALID`.
+
 Nunca se registran payloads completos, nombres de clientes ni *stack traces* en la DLT.
 
 **Métricas propuestas** (Micrometer → Prometheus):

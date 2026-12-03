@@ -3,17 +3,14 @@ package com.b2b.orders.infrastructure.kafka;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.infrastructure.observability.EventLog;
-import java.nio.ByteBuffer;
 import java.util.Optional;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.common.header.Header;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
-import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.util.backoff.BackOff;
 import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.util.backoff.FixedBackOff;
@@ -67,7 +64,7 @@ final class KafkaErrorHandling {
             EventLog.warn(LOG, "UNEXPECTED_ERROR", "attempts exhausted, sending to the DLT error={}",
                     failure.getClass().getName());
             deadLetters.send(original, new DeadLetterPublisher.Failure(DltCategory.UNEXPECTED_ERROR,
-                    failure.getClass().getName(), deliveryAttempts(original), orderId, eventId,
+                    failure.getClass().getName(), DeliveryAttempt.of(original), orderId, eventId,
                     eventId.orElseGet(ids::newEventId)));
         };
     }
@@ -77,11 +74,6 @@ final class KafkaErrorHandling {
         return thrown instanceof ListenerExecutionFailedException && thrown.getCause() != null
                 ? thrown.getCause()
                 : thrown;
-    }
-
-    private static int deliveryAttempts(ConsumerRecord<?, ?> record) {
-        Header header = record.headers().lastHeader(KafkaHeaders.DELIVERY_ATTEMPT);
-        return header == null ? 1 : ByteBuffer.wrap(header.value()).getInt();
     }
 
 }

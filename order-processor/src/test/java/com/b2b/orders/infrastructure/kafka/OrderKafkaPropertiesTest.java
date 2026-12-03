@@ -32,6 +32,7 @@ class OrderKafkaPropertiesTest {
         assertThat(properties.unexpectedAttempts()).isEqualTo(3);
         assertThat(properties.concurrency()).isEqualTo(3);
         assertThat(properties.maxMessageBytes()).isEqualTo(1_048_576);
+        assertThat(properties.maxPayloadBytes()).isEqualTo(262_144);
     }
 
     @Test

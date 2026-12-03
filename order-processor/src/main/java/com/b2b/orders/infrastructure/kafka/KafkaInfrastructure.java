@@ -40,7 +40,7 @@ public final class KafkaInfrastructure {
     public static OrderCreatedListener listener(ProcessOrderUseCase useCase, KafkaTemplate<String, byte[]> template,
             OrderKafkaProperties properties, IdGeneratorPort ids, Clock clock) {
         return new OrderCreatedListener(useCase, new OrderCreatedParser(),
-                new DeadLetterPublisher(template, properties, clock), ids);
+                new DeadLetterPublisher(template, properties, clock), ids, properties.maxPayloadBytes());
     }
 
     public static KafkaResultPublisher resultPublisher(KafkaTemplate<String, byte[]> template,
