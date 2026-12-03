@@ -1,0 +1,250 @@
+# Continuous integration (ADR-005). Runs ONLY on GitHub-hosted runners: nothing here touches anyone's machine.
+# Deployment is local and manual through ./run.sh (staging, production), so no workflow needs credentials or a
+# self-hosted runner. Runs on every pull request to release and main (it tests the resulting merge commit). No
+# push trigger: CI publishes nothing, and without one the caches it uses can never feed a published artifact.
+name: ci
+
+on:
+  pull_request:
+    branches: [release, main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: "22.23.5"
+  JAVA_VERSION: "21"
+  GOVULNCHECK_VERSION: "v1.10.0"
+  AJV_CLI: "ajv-cli@5.0.0"
+  AJV_FORMATS: "ajv-formats@3.0.1"
+  REDOCLY_CLI: "@redocly/cli@1.34.3"
+
+jobs:
+  products-api:
+    name: products-api (Go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: products-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: products-api/go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Test (race detector)
+        run: go test -race -count=1 ./...
+      - name: Vulnerabilities (govulncheck)
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  clients-api:
+    name: clients-api (NestJS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: clients-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: clients-api/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck (strict)
+        run: npm run typecheck
+      - name: Lint (no --fix, zero warnings)
+        run: npm run lint:ci
+      - name: Unit tests
+        run: npm test
+      - name: Endpoint tests (Supertest)
+        run: npm run test:e2e
+      - name: Vulnerabilities (runtime dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+  e2e:
+    name: e2e suite (typecheck, lint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck (strict)
+        run: npm run typecheck
+      - name: Lint (zero warnings)
+        run: npm run lint:ci
+      - name: Vulnerabilities (all dependencies, the suite is tooling only)
+        run: npm audit --audit-level=high
+
+  order-processor:
+    name: order-processor (Java)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: order-processor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Build and test (strict checksums)
+        run: ./mvnw -B -C verify
+
+  contracts:
+    name: contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the breaking-change check compares with the target branch
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Event examples validate (valid pass, invalid fail)
+        run: |
+          set -eu
+          validate() { npx -y -p "$AJV_CLI" -p "$AJV_FORMATS" ajv validate --spec=draft2020 -c ajv-formats -s "$1" -d "$2" >/dev/null 2>&1; }
+          status=0
+          for f in examples/orders.created.v1.valid.json; do
+            validate events/orders.created.v1.schema.json "$f" || { echo "should be valid: $f"; status=1; }
+          done
+          for f in examples/orders.created.v1.invalid-*.json; do
+            if validate events/orders.created.v1.schema.json "$f"; then echo "should be invalid: $f"; status=1; fi
+          done
+          for f in examples/orders.processed.v1.*.json; do
+            validate events/orders.processed.v1.schema.json "$f" || { echo "should be valid: $f"; status=1; }
+          done
+          exit "$status"
+      - name: OpenAPI lint
+        run: npx -y "$REDOCLY_CLI" lint --config redocly.yaml openapi/products-api.yaml openapi/clients-api.yaml
+      - name: OpenAPI breaking changes against the target branch (oasdiff, with canaries)
+        working-directory: .
+        # The PR target branch (release or main); main when run by hand. From the environment, never ${{ }} in run.
+        run: sh scripts/check-openapi-breaking.sh "origin/${GITHUB_BASE_REF:-main}"
+
+  security:
+    name: security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # gitleaks scans the whole history
+      - name: Secrets (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact --exit-code 1 /repo
+      - name: Dependencies (osv-scanner)
+        run: docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 scan source --config /src/osv-scanner.toml -r /src   # dated exceptions only (RS-11)
+      - name: Dockerfiles (hadolint)
+        run: |
+          for f in products-api/Dockerfile clients-api/Dockerfile order-processor/Dockerfile infra/kafka/Dockerfile e2e/Dockerfile; do
+            echo "== $f"
+            docker run --rm -i hadolint/hadolint:v2.15.1 hadolint --failure-threshold warning - < "$f"
+          done
+      - name: Container policy (RS-09)
+        run: sh scripts/check-container-policy.sh
+      - name: Workflows (actionlint)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+      - name: Workflows (zizmor)
+        run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:1.33.1 --offline --config .github/zizmor.yml .github
+      - name: GitHub-hosted runners only, no external reusable workflows (ADR-005)
+        run: sh scripts/check-workflow-runners.sh
+      - name: Shell scripts (shellcheck)
+        run: >-
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0 -x
+          run.sh scripts/deploy.sh scripts/smoke-test.sh scripts/check-container-policy.sh
+          scripts/lib/fault-gate.sh scripts/lib/rollback-snapshot.sh scripts/test-fault-gate.sh scripts/test-deploy-rollback.sh scripts/check-workflow-runners.sh scripts/check-openapi-breaking.sh infra/kafka/create-topics.sh
+
+  # Runs the same delivery flow a developer or evaluator runs locally (ADR-005): staging with smoke test, then
+  # promotion of the verified images to production, and the refusal to promote code that did not pass staging.
+  deployment-test:
+    name: deployment test (staging → production)
+    needs: [products-api, clients-api, order-processor, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fault-injection gate (real containers, true / false / absent)
+        run: sh scripts/test-fault-gate.sh
+      - name: Rollback snapshot regression (image record gone, set -e survives)
+        run: sh scripts/test-deploy-rollback.sh
+      - name: Staging (build from git archive, deploy, smoke test; deployment does not mark)
+        run: ./run.sh staging
+      - name: QA end-to-end (staging), marks the version as verified only if it passes
+        # Separate from the deployment: the suite runs against the stack that just passed its smoke test, and the
+        # staging-verified mark that production requires is written here, not by the deployment.
+        run: ./run.sh e2e staging
+      - name: Free staging (one stack at a time on the runner)
+        run: ./run.sh down staging
+      - name: Production (promote the verified images)
+        run: ./run.sh production
+      - name: Production refuses code that did not pass staging
+        run: |
+          echo unverified > unverified.txt
+          git add unverified.txt
+          git -c user.name=ci -c user.email=ci@localhost commit -q -m "unverified change"
+          if ./run.sh production > refusal.log 2>&1; then echo "production accepted unverified code" >&2; exit 1; fi
+          cat refusal.log
+          # It must refuse for the right reason, not because of any other error.
+          grep -q "has not passed staging" refusal.log
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker compose -p b2b-orders-staging -f docker-compose.yml logs --no-color --tail 200 || true
+          docker compose -p b2b-orders-production -f docker-compose.yml logs --no-color --tail 200 || true
+      - name: Tear down
+        if: always()
+        run: |
+          ./run.sh down staging -v || true
+          ./run.sh down production -v || true

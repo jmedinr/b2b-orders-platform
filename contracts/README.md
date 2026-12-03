@@ -49,6 +49,7 @@ consumidor y del proveedor afectado.
 | 503 | `SERVICE_UNAVAILABLE` | No disponible temporalmente | Reintentable; espera `Retry-After` recortado a 2 s |
 | — | — | Timeout o conexión rechazada | Reintentable |
 | 401 / 403 | — | Autenticación o autorización | Definitivo → `TECHNICAL_FAILURE` + DLT |
+| otro 4xx | `REQUEST_REJECTED` | El framework rechazó la petición por un motivo que no es un parámetro (conserva su estado real; hoy ninguna operación GET lo produce) | Definitivo → `TECHNICAL_FAILURE` + DLT |
 
 Reintentos: 3 intentos en total, backoff exponencial con jitter (≈200 ms, ≈600 ms), dentro de un presupuesto de
 10 s por pedido. Al agotarse: `TECHNICAL_FAILURE` + DLT `EXTERNAL_TRANSIENT_EXHAUSTED`.
@@ -140,7 +141,12 @@ validan en CI; (3) con uso en cero durante el periodo acordado, se retira la ver
 Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes de programar. Desde la Fase 1 las
 **genera cada servicio desde su código** ([ADR-003](../docs/adr/003-openapi-generation-and-drift.md)):
 
-- **Local:** al arrancar con `OPENAPI_EXPORT_PATH`, el servicio exporta su especificación aquí. No se editan a mano.
+- **Local:** `./run.sh openapi` regenera las especificaciones desde el código. No se editan a mano.
+  - `products-api.yaml`: **generada** desde los tipos de Huma (Fase 1). Una prueba del servicio falla si difiere
+    del código.
+  - `clients-api.yaml`: **generada** desde los DTOs y decoradores de NestJS (`@nestjs/swagger`, formato 3.1.0). Una
+    prueba del servicio falla si difiere del código, y otra valida las respuestas reales contra ella.
+    `./run.sh openapi` ya no se limita a `products-api`: exporta también esta (`npm run openapi:export`).
 - **Revisión:** el cambio aparece en `git diff` y requiere la aprobación del propietario y del consumidor.
 - **Excepción:** `common/problem.yaml` sigue escrito a mano, porque es el estándar transversal contra el que se
   validan los errores de todos los servicios.
@@ -150,9 +156,12 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 0. Deriva: la OpenAPI regenerada debe ser idéntica a la commiteada.
 1. Lint de OpenAPI y validación de los JSON Schema.
 2. Los ejemplos validan (o fallan, si son `invalid`) contra su esquema.
-3. Detección de cambios incompatibles contra `main`:
-   - OpenAPI: `oasdiff breaking <base> <revisión> --fail-on ERR` (sin `--fail-on` devuelve 0 aunque haya roturas),
-     más un caso canario con una rotura conocida que debe fallar.
+3. Detección de cambios incompatibles contra la rama destino del PR (`release` o `main`):
+   - OpenAPI (`scripts/check-openapi-breaking.sh`, ejecutable también en local con solo Docker):
+     `oasdiff breaking <base> <revisión> --fail-on ERR` (sin `--fail-on` devuelve 0 aunque haya roturas),
+     más dos casos canario en `canaries/openapi/` con roturas conocidas que deben detectarse (una solo existe en
+     sintaxis 3.1). Un canario solo cuenta como detectado si `oasdiff` informa una regla de compatibilidad, y borrar
+     una especificación entera también falla.
    - Eventos: los ejemplos de versiones previas deben seguir validando.
 4. Proveedores:
    - `products-api` valida sus errores contra `common/problem.yaml`.

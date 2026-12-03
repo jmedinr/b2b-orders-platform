@@ -9,6 +9,8 @@ export interface AppConfig {
   readonly port: number;
   /** Maximum time to drain connections on shutdown before the process is forced to exit. */
   readonly shutdownTimeoutMs: number;
+  /** Special client ids simulate failures (RF-27). Off by default; never enabled in production. */
+  readonly faultInjectionEnabled: boolean;
 }
 
 /** Reads and validates configuration from the environment. Fails fast on invalid values. */
@@ -16,6 +18,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     port: parsePort(env['PORT']),
     shutdownTimeoutMs: parseSeconds(env['SHUTDOWN_TIMEOUT']),
+    faultInjectionEnabled: parseStrictBoolean(
+      'FAULT_INJECTION_ENABLED',
+      env['FAULT_INJECTION_ENABLED'],
+    ),
   };
 }
 
@@ -45,4 +51,15 @@ function parseSeconds(raw: string | undefined): number {
     );
   }
   return seconds * MS_PER_SECOND;
+}
+
+/** Only "true" or "false": a typo such as "ture" must stop the service, not silently flip a feature. */
+function parseStrictBoolean(name: string, raw: string | undefined): boolean {
+  if (raw === undefined || raw === '') {
+    return false;
+  }
+  if (raw === 'true' || raw === 'false') {
+    return raw === 'true';
+  }
+  throw new Error(`${name} must be true or false, got "${raw}"`);
 }

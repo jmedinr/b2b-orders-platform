@@ -46,8 +46,12 @@ Todos en [`contracts/`](../contracts/README.md):
 
 ## 4. Branches, pull requests y code review
 
-- **Trunk-based:** ramas cortas (`feat/…`, `fix/…`, `docs/…`) que viven menos de 2 días y se integran a `main` con PR.
-  `main` siempre despliega.
+- **Ramas cortas con una rama de *release*:** las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`, `ci/…`) viven
+  menos de 2 días y se integran con PR en **`release`**. `release` es el ambiente de testing: cada integración se
+  prueba y se despliega en staging. Cuando staging está validado, un PR `release` → **`main`** promueve el
+  entregable a production con `./run.sh production`, con las mismas imágenes y sin reconstruir
+  ([ADR-005](adr/005-simplified-local-delivery.md)).
+  production se niega a desplegar imágenes de un commit que no pasó staging.
 - **PR pequeño:** un objetivo, idealmente < 400 líneas efectivas. Plantilla: qué cambia, por qué, cómo se probó, si
   toca un contrato.
 - **Review:** 1 aprobación. Aprobación **del propietario** del contrato si se toca `contracts/` (vía `CODEOWNERS`).
@@ -68,11 +72,11 @@ Todos en [`contracts/`](../contracts/README.md):
 | Seguridad transversal | `gitleaks` (secretos), `osv-scanner`, SAST (Semgrep o CodeQL), `trivy image`, `hadolint` y política de contenedores (`jq` sobre `docker compose config`), `actionlint` + `zizmor` sobre los workflows | | | Invariantes de seguridad de los esquemas |
 
 Los controles de seguridad siguen el [modelo de amenazas](requirements-and-threat-model.md) (RS-05, RS-09, RS-11,
-RS-17, RS-18a–j). Fallan con hallazgos de severidad Crítica o Alta que tengan corrección disponible. Las excepciones
+RS-17, RS-18b, RS-18c, RS-18f, RS-18g, RS-18i). Fallan con hallazgos de severidad Crítica o Alta que tengan corrección disponible. Las excepciones
 se registran con fecha de revisión.
 
 Un pipeline por servicio, disparado por cambios en su carpeta (o en `contracts/`), para que el CI sea rápido. Build,
-pruebas y escaneos corren en runners alojados por GitHub. El runner propio solo despliega (RS-18a).
+pruebas y escaneos corren en runners alojados por GitHub, sin secretos; el despliegue es local con `run.sh`.
 
 ## 6. Criterios para aprobar o rechazar una decisión técnica
 
@@ -100,10 +104,15 @@ pruebas y escaneos corren en runners alojados por GitHub. El runner propio solo 
 | 3. Resiliencia | Idempotencia, versiones, reintentos, DLT, reanudación de publicación | E2E de fallos y concurrencia en verde |
 | 4. Operabilidad | Logs correlacionados, métricas, alertas, runbook | Diagnóstico de un pedido "perdido" ensayado |
 
-**Rollout:** imagen inmutable versionada por commit. Despliegue de un nuevo `order-processor` con *rolling update*;
-el grupo de consumidores rebalancea solo.
+**Rollout:** imagen inmutable, identificada por *digest* y etiquetada por commit y por árbol de código.
+- Primero va a **staging** (rama `release`), donde se prueba.
+- Después, la misma imagen se promueve a **production** (rama `main`).
+- El grupo de consumidores de Kafka rebalancea solo al reemplazar `order-processor`.
 
-**Rollback:** volver a la imagen anterior. Es seguro porque (a) el documento lleva `schemaVersion` y la versión
+**Rollback automático:** si los *healthchecks* o el *smoke test* fallan, `scripts/deploy.sh` vuelve a las imágenes
+anteriores y el pipeline termina en error (verificado con una imagen rota en staging).
+
+**Rollback manual:** volver a la imagen anterior. Es seguro porque (a) el documento lleva `schemaVersion` y la versión
 anterior debe saber leer documentos de la nueva (cambios de esquema siempre aditivos primero) y (b) los offsets no
 confirmados se reprocesan de forma idempotente. Si el fallo produjo `TECHNICAL_FAILURE` o mensajes en la DLT, se
 hace *replay* tras el rollback: el diseño permite reprocesar el mismo evento.

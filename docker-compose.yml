@@ -1,12 +1,14 @@
 # Local deployment of the whole platform. Services start only when their dependencies are healthy,
 # so `docker compose up --wait` behaves like a small rolling deployment and fails fast if anything is wrong.
 #
-# - Host ports are bound to 127.0.0.1 only: nothing is exposed to the local network.
+# - Host ports are bound to 127.0.0.1 only. Kafka and MongoDB host ports live in docker-compose.override.yml,
+#   which Compose loads only for manual development; automated deployments use this file alone (RS-10).
+# - Service images can be pinned by digest through *_IMAGE variables (deployments do; local builds do not).
 # - No credentials locally (README "Limitaciones conocidas"): the trust boundary is the compose network,
 #   so networks are segmented and only order-processor can reach Kafka and MongoDB.
 # - Images are pinned to exact patch versions.
 
-name: b2b-orders
+name: b2b-orders-dev   # manual development. Deployments use b2b-orders-staging and b2b-orders-production (scripts/deploy.sh)
 
 x-hardening: &hardening
   restart: unless-stopped
@@ -47,15 +49,17 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       # The image defaults to -Xms1G -Xmx1G, equal to the container limit: heap + off-heap would be OOM-killed.
       KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
-    ports:
-      - "127.0.0.1:${KAFKA_HOST_PORT:-9094}:9094"
     volumes:
       - kafka-data:/var/lib/kafka/data
     cap_drop: [ALL]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      # Cheap TCP probe on the client listener. A JVM-based probe (kafka-broker-api-versions.sh) every few seconds
+      # took 12-18 s and most of the container's CPU when two stacks ran on one machine, turning the broker
+      # unhealthy by itself. Protocol-level readiness is verified once by kafka-init, which waits until the broker
+      # answers before creating topics, and order-processor depends on kafka-init completing successfully.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092"]
       interval: 10s
-      timeout: 10s
+      timeout: 3s
       retries: 12
       start_period: 20s
     stop_grace_period: 30s   # controlled shutdown flushes logs; SIGKILL would force log recovery on restart
@@ -68,12 +72,13 @@ services:
 
   kafka-init:
     # The provisioning script is baked into a tiny image (no bind mount), so the stack can also be deployed
-    # by a Docker client whose files are not on the daemon's host (e.g. a containerized CI runner).
+    # by a Docker client whose files are not on the daemon's host (e.g. Docker in a VM or a remote daemon).
     build:
       context: ./infra/kafka
       args:
         KAFKA_VERSION: ${KAFKA_VERSION:-4.3.2}
-    image: b2b-orders/kafka-init:${APP_VERSION:-dev}
+    image: ${KAFKA_INIT_IMAGE:-b2b-orders/kafka-init:${APP_VERSION:-dev}}
+    pull_policy: never   # our own images are local builds (digest-pinned ones are pulled explicitly by deploy.sh)
     networks: [data]
     depends_on:
       kafka:
@@ -101,8 +106,6 @@ services:
     networks: [data]
     # Single-node replica set: required for writeConcern "majority" (ADR-002) and matches Testcontainers.
     command: ["--replSet", "rs0", "--bind_ip_all"]
-    ports:
-      - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"
     volumes:
       - mongo-data:/data/db
     # The entrypoint starts as root and drops to the mongodb user (gosu); keep only what that needs.
@@ -137,13 +140,16 @@ services:
     <<: *hardening
     build:
       context: ./products-api
-    image: b2b-orders/products-api:${APP_VERSION:-dev}
+    image: ${PRODUCTS_API_IMAGE:-b2b-orders/products-api:${APP_VERSION:-dev}}
+    pull_policy: never   # our own images are local builds (digest-pinned ones are pulled explicitly by deploy.sh)
     networks: [apps]
     environment:
       PORT: 8081
       SHUTDOWN_TIMEOUT: 10s
+      # Special product ids that simulate failures (RF-27). Off unless started with FAULT_INJECTION_ENABLED=true.
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
     ports:
-      - "127.0.0.1:${PRODUCTS_API_HOST_PORT:-8081}:8081"
+      - "127.0.0.1:${PRODUCTS_API_HOST_PORT:-28081}:8081"
     read_only: true
     cap_drop: [ALL]
     # Distroless image: the binary probes itself (no shell, curl or wget in the image); it reads PORT.
@@ -165,13 +171,16 @@ services:
     <<: *hardening
     build:
       context: ./clients-api
-    image: b2b-orders/clients-api:${APP_VERSION:-dev}
+    image: ${CLIENTS_API_IMAGE:-b2b-orders/clients-api:${APP_VERSION:-dev}}
+    pull_policy: never   # our own images are local builds (digest-pinned ones are pulled explicitly by deploy.sh)
     networks: [apps]
     environment:
       PORT: 8082
       SHUTDOWN_TIMEOUT: 10s
+      # Special client ids that simulate failures (RF-27). Off unless started with FAULT_INJECTION_ENABLED=true.
+      FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
     ports:
-      - "127.0.0.1:${CLIENTS_API_HOST_PORT:-8082}:8082"
+      - "127.0.0.1:${CLIENTS_API_HOST_PORT:-28082}:8082"
     read_only: true
     cap_drop: [ALL]
     healthcheck:
@@ -193,13 +202,14 @@ services:
     <<: *hardening
     build:
       context: ./order-processor
-    image: b2b-orders/order-processor:${APP_VERSION:-dev}
+    image: ${ORDER_PROCESSOR_IMAGE:-b2b-orders/order-processor:${APP_VERSION:-dev}}
+    pull_policy: never   # our own images are local builds (digest-pinned ones are pulled explicitly by deploy.sh)
     networks: [data, apps]
     environment:
       PORT: 8080
       SHUTDOWN_TIMEOUT: 10s
     ports:
-      - "127.0.0.1:${ORDER_PROCESSOR_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${ORDER_PROCESSOR_HOST_PORT:-28080}:8080"
     # Skeleton: it does not use these yet, but the deployment order is already the final one.
     depends_on:
       kafka-init:
@@ -227,6 +237,42 @@ services:
         limits:
           cpus: "1.0"
           memory: 512m
+          pids: 256            # fork-bomb guard
+
+  # QA end-to-end suite (./run.sh e2e): a test-runner container, NOT an environment; it runs against dev or staging. Only under the "qa" profile: `docker compose up` and deployments never
+  # start it (deploy.sh clears COMPOSE_PROFILES and refuses if it is in the model). It is a one-shot test run
+  # against the running APIs. pull_policy never: the image is always a local build, never a registry image that
+  # happens to share the name.
+  qa-e2e:
+    profiles: ["qa"]
+    build:
+      context: .                      # repository root: the image embeds contracts/openapi (see .dockerignore)
+      dockerfile: e2e/Dockerfile
+    image: ${QA_E2E_IMAGE:-b2b-orders/qa-e2e:${APP_VERSION:-dev}}
+    pull_policy: never
+    networks: [apps]
+    environment:
+      PRODUCTS_API_URL: http://products-api:8081
+      CLIENTS_API_URL: http://clients-api:8082
+      FAULT_INJECTION_EXPECTED: ${FAULT_INJECTION_EXPECTED:-false}
+    restart: "no"
+    read_only: true
+    tmpfs:
+      # ts-jest transform cache. Size-capped and non-executable: the rest of the filesystem stays read-only.
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
           pids: 256            # fork-bomb guard
 
 volumes:

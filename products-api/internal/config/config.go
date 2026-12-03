@@ -19,6 +19,8 @@ const (
 type Config struct {
 	Port            int
 	ShutdownTimeout time.Duration
+	// FaultInjection enables the special product ids that simulate failures (RF-27). Off by default.
+	FaultInjection bool
 }
 
 // Load reads the configuration using lookup (os.LookupEnv in production, a stub in tests).
@@ -31,7 +33,27 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Port: port, ShutdownTimeout: shutdownTimeout}, nil
+	faultInjection, err := boolFrom(lookup, "FAULT_INJECTION_ENABLED", false)
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Port: port, ShutdownTimeout: shutdownTimeout, FaultInjection: faultInjection}, nil
+}
+
+// boolFrom accepts only "true" or "false": a typo such as "ture" must stop the service, not silently disable
+// (or enable) a feature.
+func boolFrom(lookup func(string) (string, bool), key string, fallback bool) (bool, error) {
+	raw, ok := lookup(key)
+	switch {
+	case !ok || raw == "":
+		return fallback, nil
+	case raw == "true":
+		return true, nil
+	case raw == "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false, got %q", key, raw)
+	}
 }
 
 // FromEnv loads the configuration from the process environment.

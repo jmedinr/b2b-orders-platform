@@ -1,0 +1,33 @@
+# Canary base for the OpenAPI breaking-change check (ADR-003). Each broken-*.yaml holds a known breaking change
+# that scripts/check-openapi-breaking.sh MUST detect; if the tool stops detecting one, CI fails.
+openapi: 3.1.0
+info:
+  title: Canary
+  version: 1.0.0
+paths:
+  /items/{id}:
+    get:
+      operationId: getItem
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: market
+          in: query
+          required: true
+          schema: { type: string, enum: [MX, CO, PE] }
+        - name: filter
+          in: query
+          schema: { type: ["string", "null"] }
+      responses:
+        "200":
+          description: Item.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name]
+                properties:
+                  id: { type: string }
+                  name: { type: string }

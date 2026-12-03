@@ -17,18 +17,18 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Port != 8081 || cfg.ShutdownTimeout != 10*time.Second {
-		t.Fatalf("defaults = %+v, want port 8081 and 10s", cfg)
+	if cfg.Port != 8081 || cfg.ShutdownTimeout != 10*time.Second || cfg.FaultInjection {
+		t.Fatalf("defaults = %+v, want port 8081, 10s and fault injection off", cfg)
 	}
 }
 
 func TestLoadFromEnvironment(t *testing.T) {
-	cfg, err := Load(lookupFrom(map[string]string{"PORT": "9000", "SHUTDOWN_TIMEOUT": "3s"}))
+	cfg, err := Load(lookupFrom(map[string]string{"PORT": "9000", "SHUTDOWN_TIMEOUT": "3s", "FAULT_INJECTION_ENABLED": "true"}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Port != 9000 || cfg.ShutdownTimeout != 3*time.Second {
-		t.Fatalf("config = %+v, want port 9000 and 3s", cfg)
+	if cfg.Port != 9000 || cfg.ShutdownTimeout != 3*time.Second || !cfg.FaultInjection {
+		t.Fatalf("config = %+v, want port 9000, 3s and fault injection on", cfg)
 	}
 }
 
@@ -42,6 +42,8 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"shutdown without unit":   {"SHUTDOWN_TIMEOUT": "10"},
 		"shutdown zero":           {"SHUTDOWN_TIMEOUT": "0s"},
 		"shutdown negative":       {"SHUTDOWN_TIMEOUT": "-5s"},
+		"fault injection typo":    {"FAULT_INJECTION_ENABLED": "ture"},
+		"fault injection as 1":    {"FAULT_INJECTION_ENABLED": "1"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

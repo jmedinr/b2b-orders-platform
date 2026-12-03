@@ -1,0 +1,25 @@
+# Owners per area (technical-leadership.md §1). On the GitHub Free plan with a private repository, code owner
+# review cannot be enforced (no branch protection): this file documents responsibility and is enforced by the
+# review process. With Pro/Team it becomes a required review through a ruleset (ADR-004 §5).
+#
+# Single-person team today: every area maps to the same account.
+
+*                      @jmedinr
+
+# Cross-cutting: contracts, pipeline and deployment need the Tech Lead's review.
+/contracts/            @jmedinr
+/.github/              @jmedinr
+/docker-compose*.yml   @jmedinr
+/infra/                @jmedinr
+/scripts/              @jmedinr
+**/Dockerfile          @jmedinr
+**/*.dockerignore      @jmedinr
+/.dockerignore         @jmedinr
+/run.sh                @jmedinr
+/e2e/                  @jmedinr
+/docs/adr/             @jmedinr
+
+# Services
+/order-processor/      @jmedinr
+/products-api/         @jmedinr
+/clients-api/          @jmedinr
