@@ -9,9 +9,6 @@ export const CLIENT_ID_MAX_LENGTH = 64;
  */
 export const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
-/**
- * Messages describe the rule, never the rejected value: it is client input and could carry anything.
- */
 export class GetClientParamsDto {
   @ApiProperty({
     description:
@@ -21,14 +18,8 @@ export class GetClientParamsDto {
     pattern: CLIENT_ID_PATTERN.source,
     example: 'CLI-99821',
   })
-  @MinLength(CLIENT_ID_MIN_LENGTH, {
-    message: `clientId must be at least ${CLIENT_ID_MIN_LENGTH} character long`,
-  })
-  @MaxLength(CLIENT_ID_MAX_LENGTH, {
-    message: `clientId must be at most ${CLIENT_ID_MAX_LENGTH} characters long`,
-  })
-  @Matches(CLIENT_ID_PATTERN, {
-    message: 'clientId may only contain letters, digits, hyphen and underscore',
-  })
+  @MinLength(CLIENT_ID_MIN_LENGTH)
+  @MaxLength(CLIENT_ID_MAX_LENGTH)
+  @Matches(CLIENT_ID_PATTERN)
   clientId!: string;
 }

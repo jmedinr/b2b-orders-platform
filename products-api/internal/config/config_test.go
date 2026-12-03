@@ -43,6 +43,8 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"shutdown zero":           {"SHUTDOWN_TIMEOUT": "0s"},
 		"shutdown negative":       {"SHUTDOWN_TIMEOUT": "-5s"},
 		"fault injection typo":    {"FAULT_INJECTION_ENABLED": "ture"},
+		"rate limit zero":         {"RATE_LIMIT_PER_SECOND": "0"},
+		"rate limit not a number": {"RATE_LIMIT_PER_SECOND": "fast"},
 		"fault injection as 1":    {"FAULT_INJECTION_ENABLED": "1"},
 	}
 	for name, env := range cases {
@@ -51,5 +53,15 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 				t.Fatalf("expected an error for %v", env)
 			}
 		})
+	}
+}
+
+func TestLoadReadsRateLimitAndExplicitFalse(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{"RATE_LIMIT_PER_SECOND": "50", "FAULT_INJECTION_ENABLED": "false"}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.RatePerSecond != 50 || cfg.FaultInjection {
+		t.Fatalf("config = %+v, want rate 50 and fault injection off", cfg)
 	}
 }

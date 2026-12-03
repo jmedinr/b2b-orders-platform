@@ -2,7 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ProblemCode } from '../common/problem';
 import { sendProblem } from '../common/problem-response';
-import { ClientNotFoundError } from './client';
+import { ClientNotFoundError } from './client.errors';
 
 /**
  * Business not-found of this module. Scoped to the controller so the shared filter stays unaware of the

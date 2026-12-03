@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { CORRELATION_ID_LOCAL } from './constants';
 import { CORRELATION_ID_PATTERN, HEADER_CORRELATION_ID } from './http';
-
-const CORRELATION_ID_LOCAL = 'correlationId';
 
 /**
  * Reads X-Correlation-Id (or generates one), keeps it for the rest of the request and echoes it on every

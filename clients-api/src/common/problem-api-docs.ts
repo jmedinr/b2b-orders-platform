@@ -1,4 +1,4 @@
-import { applyDecorators } from '@nestjs/common';
+import { HttpStatus, applyDecorators } from '@nestjs/common';
 import {
   ApiHeader,
   ApiResponseOptions,
@@ -11,10 +11,6 @@ import {
   HEADER_CORRELATION_ID,
   HEADER_ORDER_ID,
   HEADER_RETRY_AFTER,
-  HTTP_BAD_REQUEST,
-  HTTP_INTERNAL_SERVER_ERROR,
-  HTTP_SERVICE_UNAVAILABLE,
-  HTTP_TOO_MANY_REQUESTS,
   ORDER_ID_MAX_LENGTH,
   PROBLEM_CONTENT_TYPE,
 } from './http';
@@ -96,20 +92,20 @@ export function ApiCommonProblemResponses(): MethodDecorator {
   return applyDecorators(
     ApiExtraModels(ProblemDto),
     ApiProblemResponse(
-      HTTP_BAD_REQUEST,
+      HttpStatus.BAD_REQUEST,
       'Invalid request parameters (code INVALID_PARAMETER). Definitive, never retried.',
     ),
     ApiProblemResponse(
-      HTTP_TOO_MANY_REQUESTS,
+      HttpStatus.TOO_MANY_REQUESTS,
       'Temporary rate limit. Retryable; honour Retry-After when present.',
       { retryAfter: true },
     ),
     ApiProblemResponse(
-      HTTP_INTERNAL_SERVER_ERROR,
+      HttpStatus.INTERNAL_SERVER_ERROR,
       'Unexpected server error. Treated as transient and retryable.',
     ),
     ApiProblemResponse(
-      HTTP_SERVICE_UNAVAILABLE,
+      HttpStatus.SERVICE_UNAVAILABLE,
       'Temporarily unavailable. Retryable; honour Retry-After when present.',
       { retryAfter: true },
     ),

@@ -1,7 +1,12 @@
-import { ArgumentsHost, Catch, ExceptionFilter, Logger } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { correlationIdOf } from './correlation.middleware';
-import { HTTP_INTERNAL_SERVER_ERROR } from './http';
 import { PROBLEM_KINDS } from './problem';
 import { toProblemDraft } from './problem-mapper';
 import { sendProblem } from './problem-response';
@@ -18,7 +23,7 @@ export class ProblemExceptionFilter implements ExceptionFilter {
     const draft = toProblemDraft(exception);
 
     const status = draft.status ?? PROBLEM_KINDS[draft.code].status;
-    if (status >= HTTP_INTERNAL_SERVER_ERROR) {
+    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logCause(exception, res);
     }
     if (res.headersSent) {

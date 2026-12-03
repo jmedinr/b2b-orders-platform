@@ -1,29 +1,6 @@
 import { ConsoleLogger, LogLevel } from '@nestjs/common';
-
-/**
- * Platform log schema shared by the three services:
- * {"timestamp": ISO-8601 UTC, "level": "INFO|WARN|ERROR|DEBUG|TRACE|FATAL", "service", "message", ...context}.
- * A structured message (`{ message, ...fields }`) puts its fields at the top level, so request logs carry
- * `correlationId`, `status`... as first-class keys. Callers must keep PII (e.g. client names) out of the fields.
- */
-export interface PlatformLogLine {
-  readonly timestamp: string;
-  readonly level: string;
-  readonly service: string;
-  readonly message: unknown;
-  readonly context?: string;
-  readonly stack?: unknown;
-  readonly [field: string]: unknown;
-}
-
-const LEVEL_NAMES: Readonly<Record<LogLevel, string>> = {
-  log: 'INFO',
-  error: 'ERROR',
-  warn: 'WARN',
-  debug: 'DEBUG',
-  verbose: 'TRACE',
-  fatal: 'FATAL',
-};
+import { LEVEL_NAMES } from '../common/constants';
+import type { PlatformLogLine } from '../common/types';
 
 /** NestJS JSON logger that emits the platform log schema instead of Nest's default field names. */
 export class ServiceJsonLogger extends ConsoleLogger {

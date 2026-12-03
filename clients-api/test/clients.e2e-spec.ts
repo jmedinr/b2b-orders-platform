@@ -68,7 +68,7 @@ describe('GET /clients/:clientId (e2e)', () => {
     it('never answers 422 and never echoes the rejected value', async () => {
       const response = await http().get('/clients/%3Cscript%3E').expect(400);
 
-      expect(bodyOf(response).detail).not.toMatch(/script/i);
+      expect(bodyOf(response).detail).toBe('path.clientId is invalid');
       expect(bodyOf(response).instance).toBe('/clients/%3Cscript%3E');
     });
 

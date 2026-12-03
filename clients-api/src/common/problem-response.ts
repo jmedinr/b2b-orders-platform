@@ -1,20 +1,14 @@
 import type { Request, Response } from 'express';
 import { correlationIdOf } from './correlation.middleware';
+import { UNSAFE_PATH_CHARACTER } from './constants';
 import { PROBLEM_CONTENT_TYPE } from './http';
-import {
-  Problem,
-  PROBLEM_KINDS,
-  PROBLEM_TYPE_PREFIX,
-  ProblemDraft,
-} from './problem';
+import { PROBLEM_KINDS, PROBLEM_TYPE_PREFIX } from './problem';
+import type { Problem, ProblemDraft } from './types';
 
 /** urn:b2b-orders:problem:<kebab-code>, e.g. CLIENT_NOT_FOUND -> client-not-found. */
 function problemType(code: string): string {
   return PROBLEM_TYPE_PREFIX + code.toLowerCase().replaceAll('_', '-');
 }
-
-/** Characters that are safe in a path as they are; everything else (raw `<`, quotes, non-ASCII...) is encoded. */
-const UNSAFE_PATH_CHARACTER = /[^A-Za-z0-9\-._~!$&'()*+,;=:@/%]/g;
 
 /** The request path with every character outside the URL-safe set percent-encoded, whatever the client sent. */
 export function safeInstance(originalUrl: string): string {
