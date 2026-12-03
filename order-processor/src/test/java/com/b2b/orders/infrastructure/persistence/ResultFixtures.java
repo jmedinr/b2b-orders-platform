@@ -27,9 +27,9 @@ import java.util.Optional;
 /** Results with the figures of the challenge's output example (1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11 are not reused). */
 public final class ResultFixtures {
 
-    static final Instant OCCURRED_AT = Instant.parse("2026-09-18T15:42:10Z");
-    static final Instant RECEIVED_AT = Instant.parse("2026-09-18T15:42:10.512Z");
-    static final Instant PROCESSED_AT = Instant.parse("2026-09-18T15:42:10.947Z");
+    public static final Instant OCCURRED_AT = Instant.parse("2026-09-18T15:42:10Z");
+    public static final Instant RECEIVED_AT = Instant.parse("2026-09-18T15:42:10.512Z");
+    public static final Instant PROCESSED_AT = Instant.parse("2026-09-18T15:42:10.947Z");
     static final MessageTrace TRACE = new MessageTrace("evt-1", "orders.created.v1", 1, 4521L);
     private static final Client CLIENT = new Client("CLI-99821", ClientStatus.ACTIVE, Segment.WHOLESALE,
             TaxRegime.GENERAL, Market.MX);

@@ -6,6 +6,8 @@ import static com.b2b.orders.infrastructure.persistence.ResultFixtures.rejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.b2b.orders.application.port.out.FailureSaveOutcome;
+import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import com.b2b.orders.application.support.OrderRepositoryContract;
 import com.b2b.orders.application.port.out.SaveOutcome;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.PublicationState;
@@ -35,7 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** RF-10, RF-13..17, RNF-05, RS-12: the conditional writes against a real replica set, with real concurrency. */
 @Testcontainers
-class MongoOrderRepositoryIT {
+class MongoOrderRepositoryIT extends OrderRepositoryContract {
 
     private static final Instant NOW = Instant.parse("2026-09-18T15:42:11.003Z");
 
@@ -56,6 +58,11 @@ class MongoOrderRepositoryIT {
     @AfterAll
     static void disconnect() {
         client.close();
+    }
+
+    @Override
+    protected OrderRepositoryPort port() {
+        return repository;
     }
 
     @BeforeEach
@@ -245,27 +252,6 @@ class MongoOrderRepositoryIT {
         assertThat(stored.get("publication", Document.class).getString("status")).isEqualTo("PUBLISHED");
         assertThat(stored.get("lastTechnicalFailure", Document.class).getString("eventId")).isEqualTo("evt-2");
         assertThat(repository.save(approved(orderId, "evt-2", 2))).isInstanceOf(SaveOutcome.Saved.class);
-    }
-
-    @Test
-    void should_classify_a_failure_that_is_stale_or_conflicting() {
-        String orderId = id();
-        repository.save(approved(orderId, "evt-2", 2));
-
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-1", 1)))
-                .isInstanceOf(FailureSaveOutcome.Stale.class);
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-other", 2)))
-                .isInstanceOf(FailureSaveOutcome.VersionConflict.class);
-    }
-
-    @Test
-    void should_replace_an_older_failure_with_a_newer_one() {
-        String orderId = id();
-        repository.saveTechnicalFailure(failure(orderId, "evt-1", 1));
-
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-2", 2)))
-                .isInstanceOf(FailureSaveOutcome.Saved.class);
-        assertThat(raw(orderId).getString("eventId")).isEqualTo("evt-2");
     }
 
     @Test
