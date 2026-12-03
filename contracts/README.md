@@ -15,10 +15,10 @@ un propietario y cualquier cambio pasa por PR con aprobación del propietario y 
 Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.valid.json`, `*.approved.json` y
 `*.rejected.json` debe validar contra su esquema; los `*.invalid-*.json` deben fallar.
 
-**Estado de las fixtures HTTP:** hoy no existe `examples/http/`. Los stubs de WireMock de `order-processor` viven en
-`order-processor/src/test/java/com/b2b/orders/infrastructure/http/HttpTestData.java` y siguen la forma de las
-especificaciones OpenAPI. Trabajo futuro: extraerlos a `examples/http/<api>.<operación>.<caso>.json` (propiedad del
-consumidor, con aprobación del proveedor en `CODEOWNERS`) y validarlos en CI contra la especificación vigente.
+`examples/http/` contiene fixtures de respuestas HTTP (`<api>.<operación>.<caso>.json`) a partir de las que el
+**consumidor** (`order-processor`) construye sus stubs WireMock. Su propietario es el equipo consumidor y deben
+validar contra la especificación vigente del proveedor. En `CODEOWNERS`, el directorio requiere la aprobación del
+consumidor y del proveedor afectado.
 
 ---
 
@@ -108,12 +108,10 @@ Mensajes que `order-processor` no pudo procesar. **Payload:** los bytes original
 | `x-event-id` | Si se pudo obtener | `eventId` |
 | `x-error-category` | Sí | `VALIDATION_ERROR` \| `VERSION_CONFLICT` \| `EXTERNAL_TRANSIENT_EXHAUSTED` \| `EXTERNAL_DEFINITIVE_ERROR` \| `UNEXPECTED_ERROR` |
 | `x-error-reason` | Sí | Causa resumida (≤ 512 caracteres), sin *stack trace*, secretos ni datos personales |
-| `x-attempts` | Sí | Intentos de **entrega del mensaje** por Kafka (cabecera `kafka_deliveryAttempt` del contenedor; 1 si falta o es inválida). Los intentos HTTP a las APIs internas no se cuentan aquí: quedan en los logs (`EXTERNAL_RETRY`) |
+| `x-attempts` | Sí | Intentos realizados |
 | `x-failed-at` | Sí | ISO-8601 UTC |
 | `x-component` | Sí | `order-processor` |
 | `x-correlation-id` | Sí | Para cruzar con logs |
-
-Un mensaje de más de 256 KiB (`max.message.bytes` de `orders.created.v1`; el consumidor lo comprueba antes de parsear) va a la DLT como `VALIDATION_ERROR` con `x-error-reason = PAYLOAD_TOO_LARGE`; la DLT admite hasta 512 KiB para que quepan el original y las cabeceras.
 
 Todas las categorías, incluida `UNEXPECTED_ERROR`, se escriben con el mismo publicador propio. No se usa el
 recoverer por defecto de Spring Kafka, que añadiría cabeceras `kafka_dlt-*` con el *stack trace*.
@@ -168,5 +166,5 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 4. Proveedores:
    - `products-api` valida sus errores contra `common/problem.yaml`.
    - `clients-api` valida sus respuestas reales contra su especificación generada.
-5. Consumidor: **pendiente** (trabajo futuro): validar en CI las fixtures de los stubs WireMock contra la especificación
-   vigente; hoy los stubs están en `HttpTestData.java` y no se validan automáticamente.
+5. Consumidor: los stubs WireMock de `order-processor` salen de fixtures en `examples/http/`, que CI valida contra la
+   especificación vigente.

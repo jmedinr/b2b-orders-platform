@@ -234,7 +234,7 @@ Bloquear la partición conserva el orden y se recupera solo. Para evitar un bloq
 *consumer lag* y por la métrica de reintentos de infraestructura.
 
 **Respuesta parcial.** Si el cliente responde pero un producto agota sus reintentos, **todo** el pedido queda en
-`TECHNICAL_FAILURE`. Nunca hay aprobación parcial. Esto vale con independencia del estado del cliente: un cliente `BLOCKED` con un producto en fallo también termina en `TECHNICAL_FAILURE`, porque el puerto de enriquecimiento (`OrderEnrichmentPort`) entrega cliente y productos juntos o falla. Las llamadas aún en curso se cancelan al cerrar el *executor*.
+`TECHNICAL_FAILURE`. Nunca hay aprobación parcial. Las llamadas aún en curso se cancelan al cerrar el *executor*.
 
 **Interrupción del proceso.** Ver la tabla de puntos de fallo en §7: en cualquier punto la recuperación ocurre por
 re-entrega del mensaje, porque el offset solo se confirma al final.
@@ -678,8 +678,6 @@ Los índices se crean al arrancar mediante un inicializador idempotente (`create
 línea con `event` explícito:
 
 `RECEIVED → VALIDATED | INVALID → DUPLICATE | STALE | VERSION_CONFLICT → ENRICHED → DECIDED(status) → PERSISTED → PUBLISHED | DLT_SENT`
-
-`VALIDATED` no tiene línea propia: la validación ocurre en el caso de uso y la capa `application` no puede usar un *logger* (regla ArchUnit). `ENRICHED` implica que la validación pasó; un fallo se ve como `INVALID`.
 
 Nunca se registran payloads completos, nombres de clientes ni *stack traces* en la DLT.
 

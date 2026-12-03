@@ -7,15 +7,9 @@ BOOTSTRAP="${KAFKA_BOOTSTRAP:-kafka:9092}"
 PARTITIONS="${TOPIC_PARTITIONS:-3}"
 REPLICATION="${TOPIC_REPLICATION_FACTOR:-1}"
 TOPICS_BIN=/opt/kafka/bin/kafka-topics.sh
-CONFIGS_BIN=/opt/kafka/bin/kafka-configs.sh
 
 SEVEN_DAYS_MS=604800000
 FOURTEEN_DAYS_MS=1209600000   # DLT keeps messages longer: replay needs time for diagnosis
-# Message size (M-1): the consumer guards 256 KiB before parsing; the DLT must hold the original plus its headers.
-MAX_MESSAGE_BYTES=262144
-DLT_MAX_MESSAGE_BYTES=524288
-# Timestamps are set by the broker (T-29): a producer cannot back- or post-date a message to skew lag or retention.
-TIMESTAMP_TYPE=LogAppendTime
 READY_ATTEMPTS=30
 READY_DELAY_SECONDS=5
 
@@ -35,13 +29,9 @@ done
 create_topic() {
   name="$1"
   retention_ms="$2"
-  max_message_bytes="$3"
   "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
     --topic "$name" --partitions "$PARTITIONS" --replication-factor "$REPLICATION" \
-    --config "retention.ms=$retention_ms" --config "max.message.bytes=$max_message_bytes"     --config "message.timestamp.type=$TIMESTAMP_TYPE"
-  # --if-not-exists leaves an existing topic untouched; applying the same values again is idempotent and makes
-  # a topic created by an earlier version of this script converge.
-  "$CONFIGS_BIN" --bootstrap-server "$BOOTSTRAP" --alter --entity-type topics --entity-name "$name"     --add-config "retention.ms=$retention_ms,max.message.bytes=$max_message_bytes,message.timestamp.type=$TIMESTAMP_TYPE"
+    --config "retention.ms=$retention_ms"
 }
 
 # --if-not-exists keeps re-runs idempotent, but it would silently ignore a changed TOPIC_PARTITIONS on an
@@ -57,12 +47,10 @@ check_partitions() {
   fi
 }
 
-for spec in "orders.created.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES" "orders.processed.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES"   "orders.processing.dlt $FOURTEEN_DAYS_MS $DLT_MAX_MESSAGE_BYTES"; do
-  # shellcheck disable=SC2086  # the three fields are numbers and a name: splitting is the point
-  set -- $spec
-  name="$1"
-  retention="$2"
-  create_topic "$name" "$retention" "$3"
+for spec in "orders.created.v1 $SEVEN_DAYS_MS" "orders.processed.v1 $SEVEN_DAYS_MS" "orders.processing.dlt $FOURTEEN_DAYS_MS"; do
+  name="${spec% *}"
+  retention="${spec#* }"
+  create_topic "$name" "$retention"
   check_partitions "$name"
 done
 
