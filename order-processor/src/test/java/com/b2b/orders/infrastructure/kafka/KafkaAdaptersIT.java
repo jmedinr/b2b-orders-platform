@@ -120,7 +120,7 @@ class KafkaAdaptersIT {
                 () -> KafkaInfrastructure.containerFactory(properties(), template(), () -> UUID.randomUUID().toString(),
                         Clock.systemUTC()));
         context.registerBean("listener", OrderCreatedListener.class, () -> {
-            ProcessOrderUseCase useCase = draft -> {
+            ProcessOrderUseCase useCase = (draft, trace) -> {
                 seen.add(draft);
                 return script.apply(draft);
             };

@@ -1,8 +1,8 @@
 package com.b2b.orders.infrastructure.observability;
 
 /**
- * Keys of the per-message logging context (architecture proposal, Annex B). The consumer sets them; the adapters
- * read them to stamp the trace of a persisted result without taking them as extra parameters.
+ * Keys of the per-message logging context (architecture proposal, Annex B). Only log lines read them; the trace of a
+ * persisted result travels explicitly as a MessageTrace.
  */
 public final class MdcKeys {
 

@@ -17,6 +17,7 @@ import com.b2b.orders.domain.model.Client;
 import com.b2b.orders.domain.model.ClientStatus;
 import com.b2b.orders.domain.model.Decision;
 import com.b2b.orders.domain.model.FailureCategory;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.Market;
 import com.b2b.orders.domain.model.OrderStatus;
 import com.b2b.orders.domain.model.OrderTotals;
@@ -89,7 +90,7 @@ class ProcessOrderServiceTest {
     void should_approve_persist_and_publish_an_eligible_order() {
         seedActiveCatalog();
 
-        ProcessingOutcome outcome = service.process(draft("E1", 1));
+        ProcessingOutcome outcome = process(draft("E1", 1));
 
         assertThat(outcome).isEqualTo(ProcessingOutcome.APPROVED);
         ProcessedOrder stored = repository.find(ORDER_ID).orElseThrow();
@@ -102,10 +103,20 @@ class ProcessOrderServiceTest {
     }
 
     @Test
+    void should_store_the_trace_of_the_message_that_was_handled() {
+        seedActiveCatalog();
+
+        process(draft("E1", 1));
+
+        assertThat(repository.find(ORDER_ID).orElseThrow().trace())
+                .isEqualTo(new MessageTrace("corr-1", "orders.created.v1", 0, 1L));
+    }
+
+    @Test
     void should_report_the_decision_before_persisting_and_publishing_it() {
         seedActiveCatalog();
 
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
 
         assertThat(observations).containsExactly(new Observation(OrderStatus.APPROVED, false, 0));
     }
@@ -114,7 +125,7 @@ class ProcessOrderServiceTest {
     void should_report_a_technical_failure_before_persisting_it() {
         directories.client(() -> { throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "down", null); });
 
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
 
         assertThat(observations).containsExactly(new Observation(OrderStatus.TECHNICAL_FAILURE, false, 0));
     }
@@ -123,7 +134,7 @@ class ProcessOrderServiceTest {
     void should_reject_when_the_client_is_blocked() {
         directories.client(() -> Optional.of(client(ClientStatus.BLOCKED)));
 
-        ProcessingOutcome outcome = service.process(draft("E1", 1));
+        ProcessingOutcome outcome = process(draft("E1", 1));
 
         assertThat(outcome).isEqualTo(ProcessingOutcome.REJECTED);
         Decision.Rejected rejected = (Decision.Rejected) repository.find(ORDER_ID).orElseThrow().decision();
@@ -136,7 +147,7 @@ class ProcessOrderServiceTest {
         seedActiveCatalog();
         directories.product("PRD-008", () -> product("PRD-008", ProductStatus.DISCONTINUED));
 
-        ProcessingOutcome outcome = service.process(draft("E1", 1));
+        ProcessingOutcome outcome = process(draft("E1", 1));
 
         assertThat(outcome).isEqualTo(ProcessingOutcome.REJECTED);
         Decision.Rejected rejected = (Decision.Rejected) repository.find(ORDER_ID).orElseThrow().decision();
@@ -146,7 +157,7 @@ class ProcessOrderServiceTest {
 
     @Test
     void should_reject_when_the_client_does_not_exist() {
-        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.REJECTED);
+        assertThat(process(draft("E1", 1))).isEqualTo(ProcessingOutcome.REJECTED);
         assertThat(repository.find(ORDER_ID).orElseThrow().client()).isEmpty();
     }
 
@@ -154,7 +165,7 @@ class ProcessOrderServiceTest {
     void should_not_call_any_port_when_the_event_is_invalid() {
         OrderDraft invalid = new OrderDraft("E1", 1L, ORDER_ID, "XX", "MXN", "CLI-99821", null, List.of());
 
-        assertThatThrownBy(() -> service.process(invalid)).isInstanceOf(InvalidOrderException.class);
+        assertThatThrownBy(() -> process(invalid)).isInstanceOf(InvalidOrderException.class);
 
         assertThat(directories.calls()).isZero();
         assertThat(repository.size()).isZero();
@@ -167,7 +178,7 @@ class ProcessOrderServiceTest {
             throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "503", null);
         });
 
-        ProcessingOutcome outcome = service.process(draft("E1", 1));
+        ProcessingOutcome outcome = process(draft("E1", 1));
 
         assertThat(outcome).isInstanceOfSatisfying(ProcessingOutcome.TechnicalFailure.class,
                 f -> assertThat(f.category()).isEqualTo(FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED));
@@ -186,7 +197,7 @@ class ProcessOrderServiceTest {
                     throw new ExternalDefinitiveException(ExternalTarget.PRODUCTS_API, "unreadable body", null);
                 });
 
-        ProcessingOutcome outcome = service.process(draft("E1", 1));
+        ProcessingOutcome outcome = process(draft("E1", 1));
 
         assertThat(outcome).isInstanceOfSatisfying(ProcessingOutcome.TechnicalFailure.class,
                 f -> assertThat(f.category()).isEqualTo(FailureCategory.EXTERNAL_DEFINITIVE_ERROR));
@@ -199,10 +210,10 @@ class ProcessOrderServiceTest {
         directories.client(() -> {
             throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "503", null);
         });
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
         seedActiveCatalog();
 
-        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.APPROVED);
+        assertThat(process(draft("E1", 1))).isEqualTo(ProcessingOutcome.APPROVED);
 
         assertThat(repository.find(ORDER_ID).orElseThrow().status()).isEqualTo(OrderStatus.APPROVED);
         assertThat(publisher.published()).hasSize(1);
@@ -211,12 +222,12 @@ class ProcessOrderServiceTest {
     @Test
     void should_keep_a_published_result_and_record_the_failure_when_a_newer_version_fails() {
         seedActiveCatalog();
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
         directories.client(() -> {
             throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "503", null);
         });
 
-        ProcessingOutcome outcome = service.process(draft("E2", 2));
+        ProcessingOutcome outcome = process(draft("E2", 2));
 
         assertThat(outcome).isInstanceOf(ProcessingOutcome.TechnicalFailure.class);
         ProcessedOrder stored = repository.find(ORDER_ID).orElseThrow();
@@ -229,9 +240,9 @@ class ProcessOrderServiceTest {
     @Test
     void should_not_call_the_apis_nor_publish_again_when_the_same_event_is_redelivered_after_publication() {
         seedActiveCatalog();
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
 
-        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
+        assertThat(process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
 
         assertThat(directories.calls()).isEqualTo(1);
         assertThat(publisher.published()).hasSize(1);
@@ -241,13 +252,13 @@ class ProcessOrderServiceTest {
     void should_republish_the_stored_result_without_any_enrichment_call_when_the_apis_are_down() {
         seedActiveCatalog();
         publisher.failNextPublications(true);
-        assertThatThrownBy(() -> service.process(draft("E1", 1))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> process(draft("E1", 1))).isInstanceOf(IllegalStateException.class);
         publisher.failNextPublications(false);
         directories.client(() -> {
             throw new ExternalTransientException(ExternalTarget.CLIENTS_API, "503", null);
         });
 
-        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
+        assertThat(process(draft("E1", 1))).isEqualTo(ProcessingOutcome.DUPLICATE);
 
         assertThat(directories.calls()).isEqualTo(1);
         assertThat(publisher.published()).hasSize(1);
@@ -260,7 +271,7 @@ class ProcessOrderServiceTest {
         seedActiveCatalog();
         publisher.failNextPublications(true);
 
-        assertThatThrownBy(() -> service.process(draft("E1", 1))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> process(draft("E1", 1))).isInstanceOf(IllegalStateException.class);
 
         assertThat(repository.markPublishedCalls()).isZero();
         assertThat(repository.publication(ORDER_ID)).isEqualTo(PublicationState.PENDING);
@@ -269,9 +280,9 @@ class ProcessOrderServiceTest {
     @Test
     void should_discard_a_lower_version_without_calling_the_apis() {
         seedActiveCatalog();
-        service.process(draft("E2", 2));
+        process(draft("E2", 2));
 
-        assertThat(service.process(draft("E1", 1))).isEqualTo(ProcessingOutcome.STALE);
+        assertThat(process(draft("E1", 1))).isEqualTo(ProcessingOutcome.STALE);
 
         assertThat(directories.calls()).isEqualTo(1);
         assertThat(repository.find(ORDER_ID).orElseThrow().order().eventVersion()).isEqualTo(2);
@@ -281,9 +292,9 @@ class ProcessOrderServiceTest {
     @Test
     void should_flag_a_version_conflict_without_calling_the_apis() {
         seedActiveCatalog();
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
 
-        assertThat(service.process(draft("OTHER", 1))).isEqualTo(ProcessingOutcome.VERSION_CONFLICT);
+        assertThat(process(draft("OTHER", 1))).isEqualTo(ProcessingOutcome.VERSION_CONFLICT);
 
         assertThat(directories.calls()).isEqualTo(1);
         assertThat(repository.find(ORDER_ID).orElseThrow().order().eventId()).isEqualTo("E1");
@@ -293,12 +304,16 @@ class ProcessOrderServiceTest {
     @Test
     void should_replace_the_result_and_publish_again_when_a_higher_version_arrives() {
         seedActiveCatalog();
-        service.process(draft("E1", 1));
+        process(draft("E1", 1));
 
-        assertThat(service.process(draft("E2", 2))).isEqualTo(ProcessingOutcome.APPROVED);
+        assertThat(process(draft("E2", 2))).isEqualTo(ProcessingOutcome.APPROVED);
 
         assertThat(repository.find(ORDER_ID).orElseThrow().order().eventVersion()).isEqualTo(2);
         assertThat(publisher.published()).extracting(ProcessedOrder::status)
                 .containsExactly(OrderStatus.APPROVED, OrderStatus.APPROVED);
+    }
+
+    private ProcessingOutcome process(OrderDraft draft) {
+        return service.process(draft, new MessageTrace("corr-1", "orders.created.v1", 0, 1L));
     }
 }

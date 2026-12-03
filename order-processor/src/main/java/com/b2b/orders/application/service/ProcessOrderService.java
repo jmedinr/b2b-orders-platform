@@ -16,6 +16,7 @@ import com.b2b.orders.application.port.out.ExternalTransientException;
 import com.b2b.orders.domain.idempotency.ReceivedEventClassifier;
 import com.b2b.orders.domain.model.Decision;
 import com.b2b.orders.domain.model.FailureCategory;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.Product;
@@ -66,7 +67,7 @@ public class ProcessOrderService implements ProcessOrderUseCase {
     }
 
     @Override
-    public ProcessingOutcome process(OrderDraft draft) {
+    public ProcessingOutcome process(OrderDraft draft, MessageTrace trace) {
         Instant receivedAt = clock.instant();
         Order order = validator.validate(draft);
         Optional<StoredResult> current = repository.findCurrent(order.orderId());
@@ -78,12 +79,12 @@ public class ProcessOrderService implements ProcessOrderUseCase {
                 publishAndConfirm(current.orElseThrow().processed());
                 yield ProcessingOutcome.DUPLICATE;
             }
-            case PROCESS -> processNew(order, receivedAt);
+            case PROCESS -> processNew(order, receivedAt, trace);
         };
     }
 
-    private ProcessingOutcome processNew(Order order, Instant receivedAt) {
-        ProcessedOrder processed = evaluate(order, receivedAt);
+    private ProcessingOutcome processNew(Order order, Instant receivedAt, MessageTrace trace) {
+        ProcessedOrder processed = evaluate(order, receivedAt, trace);
         observer.decided(processed);
         if (processed.decision() instanceof Decision.TechnicalFailure failure) {
             return persistFailure(processed, failure);
@@ -91,24 +92,24 @@ public class ProcessOrderService implements ProcessOrderUseCase {
         return persistResult(processed);
     }
 
-    private ProcessedOrder evaluate(Order order, Instant receivedAt) {
+    private ProcessedOrder evaluate(Order order, Instant receivedAt, MessageTrace trace) {
         try {
             Enrichment enriched = enrichment.enrich(order);
             Decision decision = decide(order, enriched);
             return new ProcessedOrder(order, enriched.client(), decision, receivedAt, clock.instant(),
-                    Optional.of(ids.newEventId()));
+                    Optional.of(ids.newEventId()), trace);
         } catch (ExternalTransientException e) {
-            return failed(order, receivedAt, FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED,
+            return failed(order, receivedAt, trace, FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED,
                     e.target() + " unavailable after retries");
         } catch (ExternalDefinitiveException e) {
-            return failed(order, receivedAt, FailureCategory.EXTERNAL_DEFINITIVE_ERROR,
+            return failed(order, receivedAt, trace, FailureCategory.EXTERNAL_DEFINITIVE_ERROR,
                     e.target() + " returned an unusable response");
         }
     }
 
-    private ProcessedOrder failed(Order order, Instant receivedAt, FailureCategory category, String summary) {
+    private ProcessedOrder failed(Order order, Instant receivedAt, MessageTrace trace, FailureCategory category, String summary) {
         return new ProcessedOrder(order, Optional.empty(), new Decision.TechnicalFailure(category, summary),
-                receivedAt, clock.instant(), Optional.empty());
+                receivedAt, clock.instant(), Optional.empty(), trace);
     }
 
     private Decision decide(Order order, Enrichment enriched) {
@@ -126,7 +127,11 @@ public class ProcessOrderService implements ProcessOrderUseCase {
 
     private Map<String, Product> foundProducts(Map<String, ProductLookup> lookups) {
         Map<String, Product> found = new LinkedHashMap<>();
-        lookups.forEach((id, lookup) -> found.put(id, ((ProductLookup.Found) lookup).product()));
+        lookups.forEach((id, lookup) -> {
+            if (lookup instanceof ProductLookup.Found hit) {
+                found.put(id, hit.product());
+            }
+        });
         return found;
     }
 

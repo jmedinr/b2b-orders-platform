@@ -9,7 +9,6 @@ import com.b2b.orders.application.port.out.FailureSaveOutcome;
 import com.b2b.orders.application.port.out.SaveOutcome;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.PublicationState;
-import com.b2b.orders.infrastructure.observability.MdcKeys;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
@@ -30,7 +29,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.MDC;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -96,15 +94,7 @@ class MongoOrderRepositoryIT {
     @Test
     void should_store_the_annex_a_document_with_decimal128_money_and_a_pending_publication() {
         String orderId = id();
-        MDC.put(MdcKeys.CORRELATION_ID, "evt-1");
-        MDC.put(MdcKeys.TOPIC, "orders.created.v1");
-        MDC.put(MdcKeys.PARTITION, "1");
-        MDC.put(MdcKeys.OFFSET, "4521");
-        try {
-            assertThat(repository.save(approved(orderId, "evt-1", 1))).isInstanceOf(SaveOutcome.Saved.class);
-        } finally {
-            MDC.clear();
-        }
+        assertThat(repository.save(approved(orderId, "evt-1", 1))).isInstanceOf(SaveOutcome.Saved.class);
 
         Document stored = raw(orderId);
         assertThat(stored.getInteger("schemaVersion")).isEqualTo(1);
@@ -118,7 +108,7 @@ class MongoOrderRepositoryIT {
         assertThat(publication.getString("eventId")).isEqualTo("out-evt-1");
         assertThat(publication.get("payload", Document.class).getString("sourceEventId")).isEqualTo("evt-1");
         assertThat(stored.get("trace", Document.class)).containsEntry("partition", 1L).containsEntry("offset", 4521L)
-                .containsEntry("correlationId", "evt-1");
+                .containsEntry("correlationId", "evt-1").containsEntry("topic", "orders.created.v1");
         assertThat(stored.get("lastTechnicalFailure")).isNull();
     }
 

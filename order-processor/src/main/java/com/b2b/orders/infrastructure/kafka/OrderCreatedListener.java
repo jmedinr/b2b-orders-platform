@@ -3,6 +3,7 @@ package com.b2b.orders.infrastructure.kafka;
 import com.b2b.orders.application.port.in.ProcessOrderUseCase;
 import com.b2b.orders.application.port.in.ProcessingOutcome;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.validation.InvalidOrderException;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.infrastructure.observability.EventLog;
@@ -85,10 +86,14 @@ public class OrderCreatedListener {
             return;
         }
         try {
-            route(record, useCase.process(draft), orderId, eventId, correlationId);
+            route(record, useCase.process(draft, traceOf(record, correlationId)), orderId, eventId, correlationId);
         } catch (InvalidOrderException e) {
             invalid(record, reasonOf(e), orderId, eventId, correlationId);
         }
+    }
+
+    private static MessageTrace traceOf(ConsumerRecord<byte[], byte[]> record, String correlationId) {
+        return new MessageTrace(correlationId, record.topic(), record.partition(), record.offset());
     }
 
     /** Logged once the identifiers are known, so the line already carries orderId and eventId in the MDC. */
