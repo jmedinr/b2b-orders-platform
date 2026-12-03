@@ -21,7 +21,8 @@ x-hardening: &hardening
       max-file: "3"
 
 networks:
-  data:   # Kafka, MongoDB and their only client (order-processor)
+  data:   # Kafka, MongoDB and their only client (order-processor); no egress
+    internal: true
   apps:   # internal HTTP APIs and their only client (order-processor)
 
 services:
@@ -91,7 +92,12 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-    pids_limit: 128
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 128
     logging:
       driver: json-file
       options:
