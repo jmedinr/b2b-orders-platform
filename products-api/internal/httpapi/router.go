@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -39,6 +40,12 @@ type Option func(*routerOptions)
 
 type routerOptions struct {
 	faultInjection bool
+	ratePerSecond  int
+}
+
+// WithRateLimit limits the whole instance to perSecond requests per second (burst included); 429 beyond it.
+func WithRateLimit(perSecond int) Option {
+	return func(o *routerOptions) { o.ratePerSecond = perSecond }
 }
 
 // WithFaultInjection enables the fault ids (RF-27).
@@ -58,6 +65,9 @@ func NewRouter(logger *slog.Logger, products ProductGetter, opts ...Option) http
 	var handler http.Handler = mux
 	if options.faultInjection {
 		handler = withFaults(logger, slowFaultDelay, handler)
+	}
+	if options.ratePerSecond > 0 {
+		handler = withRateLimit(newTokenBucket(options.ratePerSecond, time.Now), handler)
 	}
 	// Security headers and correlation first, so every response, log line and problem carries them; recover
 	// innermost, so the access log records a recovered panic as the 500 it became.

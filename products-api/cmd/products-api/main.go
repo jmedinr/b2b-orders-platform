@@ -29,6 +29,7 @@ import (
 
 const (
 	serviceName = "products-api"
+	version     = "1.0.0"
 
 	readHeaderTimeout  = 2 * time.Second
 	readTimeout        = 5 * time.Second
@@ -82,7 +83,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		logger.Info("server started", slog.Int("port", cfg.Port))
+		logger.Info("server started", slog.String("version", version), slog.Int("port", cfg.Port))
 		serverErr <- server.ListenAndServe()
 	}()
 
@@ -107,7 +108,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 }
 
 func newHandler(cfg config.Config, logger *slog.Logger) http.Handler {
-	var opts []httpapi.Option
+	opts := []httpapi.Option{httpapi.WithRateLimit(cfg.RatePerSecond)}
 	if cfg.FaultInjection {
 		logger.Warn("fault injection enabled: special product ids simulate failures (never in production)")
 		opts = append(opts, httpapi.WithFaultInjection())

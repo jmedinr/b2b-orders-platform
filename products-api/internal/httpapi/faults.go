@@ -15,12 +15,12 @@ import (
 // Enabled only with FAULT_INJECTION_ENABLED=true; off by default and in every test of the real catalogue.
 const (
 	FaultUnavailable = "PRD-FAIL-503"     // transient: 503 problem with Retry-After
-	FaultSlow        = "PRD-SLOW"         // transient: answers after the consumer's 1.5 s read timeout
+	FaultSlow        = "PRD-SLOW"         // transient: answers later than any consumer read timeout
 	FaultRawNotFound = "PRD-FAIL-404-RAW" // definitive: 404 without a contract code (not a business answer)
 	FaultUnknownEnum = "PRD-FAIL-ENUM"    // definitive: 200 with a taxCategory outside the contract
 
 	productsPrefix   = "/products/"
-	slowFaultDelay   = 3 * time.Second // > 1.5 s read timeout of order-processor, < 10 s server write timeout
+	slowFaultDelay   = 3 * time.Second // above consumer read timeouts, below the server write timeout
 	retryAfterSecond = "1"
 
 	unknownTaxCategory = "LUXURY" // deliberately outside the contract enum

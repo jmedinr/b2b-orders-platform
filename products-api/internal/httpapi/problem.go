@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -53,7 +54,14 @@ var problemKinds = map[Code]problemKind{
 const (
 	detailInternal    = "An unexpected error occurred"
 	detailUnavailable = "The service is temporarily unavailable"
+	detailRateLimited = "Too many requests, retry later"
+	detailRejected    = "The request was rejected"
+	detailInvalid     = "The request is invalid"
 )
+
+// locationPattern accepts only Huma's own "query.market" / "path.productId" locations: anything else could carry
+// client input (e.g. an unknown field name) and is left out.
+var locationPattern = regexp.MustCompile(`^(query|path|header)\.[A-Za-z]+$`)
 
 // Problem is an RFC 9457 problem details body, extended with code, correlationId and timestamp. It is the only
 // error body the service emits, including Huma's own validation errors (see init).
@@ -113,51 +121,44 @@ func (p *Problem) GetHeaders() http.Header { return p.headers }
 func (p *Problem) ContentType(string) string { return problemContentType }
 
 // fromHumaError maps an error raised by Huma itself (validation, content negotiation) to the shared standard.
-// Validation fails with 422 by default; the agreed contract answers 400 INVALID_PARAMETER. Server-side
-// errors never echo their cause.
-func fromHumaError(status int, msg string, errs ...error) huma.StatusError {
+// Validation fails with 422 by default; the agreed contract answers 400 INVALID_PARAMETER. Details are generic
+// and stable: neither Huma's messages (they quote rules, patterns and rejected values) nor causes are echoed.
+func fromHumaError(status int, _ string, errs ...error) huma.StatusError {
 	switch {
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
-		return newProblem(CodeInvalidParameter, validationDetail(msg, errs))
+		return newProblem(CodeInvalidParameter, validationDetail(errs))
 	case status == http.StatusTooManyRequests:
-		return newProblem(CodeRateLimited, msg)
+		return newProblem(CodeRateLimited, detailRateLimited)
 	case status == http.StatusServiceUnavailable:
 		return newProblem(CodeServiceUnavailable, detailUnavailable)
 	case status >= http.StatusInternalServerError:
 		return newProblem(CodeInternalError, detailInternal)
 	default:
-		p := newProblem(CodeRequestRejected, msg)
+		p := newProblem(CodeRequestRejected, detailRejected)
 		p.Status = status
 		p.Title = http.StatusText(status)
 		return p
 	}
 }
 
-// validationDetail lists where each input failed. Rejected values are left out: they are client input and
-// could carry anything.
-func validationDetail(msg string, errs []error) string {
-	parts := make([]string, 0, len(errs))
+// validationDetail names where each input failed ("query.market is invalid"), never why or with which value.
+func validationDetail(errs []error) string {
+	locations := make([]string, 0, len(errs))
 	for _, err := range errs {
-		if err == nil {
-			continue
-		}
 		var d huma.ErrorDetailer
-		if errors.As(err, &d) {
-			detail := d.ErrorDetail()
-			parts = append(parts, detail.Location+": "+detail.Message)
-			continue
+		if errors.As(err, &d) && locationPattern.MatchString(d.ErrorDetail().Location) {
+			locations = append(locations, d.ErrorDetail().Location)
 		}
-		parts = append(parts, err.Error())
 	}
-	if len(parts) == 0 {
-		return msg
+	if len(locations) == 0 {
+		return detailInvalid
 	}
-	return msg + ": " + strings.Join(parts, "; ")
+	return strings.Join(locations, ", ") + " is invalid"
 }
 
 func init() {
-	// Huma builds its own errors (and the error schema of the generated OpenAPI) through this package-level
-	// hook. It is set once, before any API is created, so every error body follows the shared standard.
+	// huma.NewError is a package-level hook with no per-API option: it must be set before any API is created so
+	// Huma's own errors and the error schema of the generated OpenAPI follow the shared standard.
 	huma.NewError = fromHumaError
 }
 

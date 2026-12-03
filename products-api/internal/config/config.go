@@ -13,6 +13,7 @@ const (
 	defaultPort            = 8081
 	maxPort                = 65535
 	defaultShutdownTimeout = 10 * time.Second
+	defaultRatePerSecond   = 200
 )
 
 // Config is the validated configuration of products-api.
@@ -21,6 +22,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	// FaultInjection enables the special product ids that simulate failures (RF-27). Off by default.
 	FaultInjection bool
+	// RatePerSecond is the global request rate limit of the instance (burst included).
+	RatePerSecond int
 }
 
 // Load reads the configuration using lookup (os.LookupEnv in production, a stub in tests).
@@ -37,7 +40,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Port: port, ShutdownTimeout: shutdownTimeout, FaultInjection: faultInjection}, nil
+	ratePerSecond, err := positiveIntFrom(lookup, "RATE_LIMIT_PER_SECOND", defaultRatePerSecond)
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Port: port, ShutdownTimeout: shutdownTimeout, FaultInjection: faultInjection, RatePerSecond: ratePerSecond}, nil
 }
 
 // boolFrom accepts only "true" or "false": a typo such as "ture" must stop the service, not silently disable
@@ -81,6 +88,18 @@ func durationFrom(lookup func(string) (string, bool), key string, fallback time.
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
 		return 0, fmt.Errorf("%s must be a positive duration (e.g. 10s), got %q", key, raw)
+	}
+	return value, nil
+}
+
+func positiveIntFrom(lookup func(string) (string, bool), key string, fallback int) (int, error) {
+	raw, ok := lookup(key)
+	if !ok || raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", key, raw)
 	}
 	return value, nil
 }

@@ -259,3 +259,46 @@ func TestOpenAPIIsServed(t *testing.T) {
 		t.Fatalf("documentation UI must be disabled, got %d", docs.Code)
 	}
 }
+
+func TestRateLimitAnswers429WithRetryAfterUnderBurstAndSparesHealth(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), product.NewService(memory.NewSeeded()), WithRateLimit(3))
+	for range 3 {
+		if rec := get(t, router, productPath); rec.Code != http.StatusOK {
+			t.Fatalf("within the burst: status %d", rec.Code)
+		}
+	}
+	rec := get(t, router, productPath)
+	body := assertProblem(t, rec, http.StatusTooManyRequests, CodeRateLimited)
+	if rec.Header().Get(headerRetryAfter) != "1" {
+		t.Fatalf("Retry-After = %q", rec.Header().Get(headerRetryAfter))
+	}
+	if body["detail"] != detailRateLimited {
+		t.Fatalf("detail = %v", body["detail"])
+	}
+	if rec := get(t, router, HealthPath); rec.Code != http.StatusOK {
+		t.Fatalf("health must not be rate limited, got %d", rec.Code)
+	}
+}
+
+func TestTokenBucketRefillsOverTime(t *testing.T) {
+	now := time.Unix(0, 0)
+	bucket := newTokenBucket(2, func() time.Time { return now })
+	if !bucket.allow() || !bucket.allow() || bucket.allow() {
+		t.Fatal("burst of 2 expected")
+	}
+	now = now.Add(500 * time.Millisecond)
+	if !bucket.allow() || bucket.allow() {
+		t.Fatal("one token should have refilled after 500 ms")
+	}
+}
+
+func TestResponsesCarryNoServerBanner(t *testing.T) {
+	for _, target := range []string{productPath, "/nope", "/products/PRD-001"} {
+		h := get(t, seededRouter(), target).Header()
+		for _, banner := range []string{"Server", "X-Powered-By"} {
+			if h.Get(banner) != "" {
+				t.Errorf("%s: unexpected %s header %q", target, banner, h.Get(banner))
+			}
+		}
+	}
+}

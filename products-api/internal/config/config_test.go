@@ -43,6 +43,8 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		"shutdown zero":           {"SHUTDOWN_TIMEOUT": "0s"},
 		"shutdown negative":       {"SHUTDOWN_TIMEOUT": "-5s"},
 		"fault injection typo":    {"FAULT_INJECTION_ENABLED": "ture"},
+		"rate limit zero":         {"RATE_LIMIT_PER_SECOND": "0"},
+		"rate limit not a number": {"RATE_LIMIT_PER_SECOND": "fast"},
 		"fault injection as 1":    {"FAULT_INJECTION_ENABLED": "1"},
 	}
 	for name, env := range cases {
