@@ -39,9 +39,9 @@ reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns a
 [[IgnoredVulns]]
 id = "GHSA-j9f9-w8pj-32f8"
 effectiveUntil = 2027-03-01T00:00:00Z
-reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health and prometheus: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
 
 [[IgnoredVulns]]
 id = "GHSA-pc63-qcmh-9cmg"
 effectiveUntil = 2027-03-01T00:00:00Z
-reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health and prometheus: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"

@@ -58,6 +58,7 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-02 | `npx tsc` resolvió un paquete `tsc` global ajeno al proyecto y falló al leer tipos modernos. | Script `npm run typecheck` con el TypeScript del proyecto; documentado en el README. |
 | 2026-12-02 | El `ConsoleLogger` JSON de NestJS 11 ignora `prefix` y usa su propio esquema. | `ServiceJsonLogger` sobrescribe `getJsonLogObject` con el esquema de la plataforma. |
 | 2026-12-02 | NestJS, al terminar sus *shutdown hooks*, se re-envía la señal. Node es PID 1 en el contenedor y el kernel ignora esa señal sin *handler*: el proceso solo termina si el *event loop* queda vacío. | `enableShutdownHooks(…, { useProcessExit: true })` y un temporizador que fuerza la salida al vencer `SHUTDOWN_TIMEOUT`. |
+| 2026-12-03 | Anexo B: `DECIDED` se registra antes de `PERSISTED`; el gauge `orders_publication_pending` se calcula "con alerta si supera 60 s". | `DECIDED` sale por el puerto `DecisionObserver` (la capa `application` sigue sin *logger*) justo tras decidir; `RECEIVED` se registra al conocer `orderId` y `eventId` (antes salía sin ellos en el MDC). El gauge cuenta **todos** los `PENDING` en cada *scrape* (índice parcial) y la alerta exige `> 0` durante 60 s; `NaN` si MongoDB no responde, con su propia alerta. | Un `PENDING` dura milisegundos en operación normal, así que "mayor que 0 durante 60 s" equivale a "alguno supera 60 s" sin consultar fechas. El cliente de la métrica no necesita estado en memoria que se pierda al reiniciar. |
 | 2026-12-02 | Spring Initializr ya no ofrece Spring Boot 3.x (solo 4.0–4.2). La última 3.x en Maven Central es 3.5.16. | `pom.xml` escrito a mano con el *parent* 3.5.16 y Maven Wrapper generado con un contenedor de Maven. Ver riesgo residual. |
 | 2026-12-02 | En `logging.structured.json.rename`, la clave `@timestamp` solo se aplica entre corchetes (`"[@timestamp]"`), como toda clave de mapa con caracteres especiales en Spring. | Documentado en `application.yml`. |
 | 2026-12-02 | Con el sistema de archivos de solo lectura, Tomcat necesita escribir en `/tmp`. | `tmpfs` en `/tmp` para `order-processor`, con `noexec`, `nosuid`, `nodev` y 64 MB máximo. |
@@ -128,7 +129,6 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Pendiente | Motivo | Siguiente paso |
 |---|---|---|
 | Suite QA (`e2e/`) que publique el evento de ejemplo y compruebe el resultado. | `qa-e2e` solo está en la red `apps` y Kafka vive en `data` (RS-10): necesitaría atravesar el aislamiento que el *smoke test* verifica. | Fase 4: un contenedor QA con acceso a `data` bajo el perfil `qa`, o `GET /orders/{orderId}` (Fase 5) para verificar sin tocar Kafka. |
-| Fase 4: E2E de duplicado, conflicto, obsoleto, fallos (transitorio, definitivo, reanudación `PENDING`), gauge de `PENDING`, logs con MDC probados, CI. | Los adaptadores ya los implementan y tienen pruebas de integración propias (ver `requirements-and-threat-model.md`); falta el E2E completo. | Fase 4 del plan (§12). |
 
 ## 5. Riesgos residuales
 
@@ -138,6 +138,26 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Kafka y MongoDB sin autenticación: el límite de confianza es la red de Compose. | Redes separadas (`data` / `apps`): solo `order-processor` alcanza Kafka y MongoDB. Lo verifica el *smoke test*. En staging y production no se publican en el host; en desarrollo manual, solo en `127.0.0.1`. |
 | Sin ramas protegidas mientras el repositorio sea privado: un push directo a `release` o `main` se salta el CI. | Disciplina organizativa; production solo despliega imágenes que pasaron staging. Al hacer público el repositorio se protegen `release` y `main` con el check `ci` (README). |
 
+Pendientes tras la fase 4 (se suman a la tabla de la sección 4):
+
+| Pendiente | Motivo | Siguiente paso |
+|---|---|---|
+| E2E con MongoDB detenido (RF-21) y con el proceso muerto entre persistir y publicar (RNF-02). | La reanudación `PENDING` se prueba reponiendo el estado en MongoDB y re-entregando el evento; la política de reintento sin límite la cubre `KafkaAdaptersIT`. Detener contenedores dentro de una prueba es lento y frágil. | Prueba con `docker pause` sobre el contenedor de Testcontainers y un proceso hijo al que se envía `kill -9`. |
+| E2E de *replay* de un TF y de v1 → v2 con dos eventos de salida (RF-16, RF-17). | Cubiertos a nivel de repositorio (`MongoOrderRepositoryIT`). | Ampliar `OrderFailuresE2EIT`. |
+| Métricas del Anexo B distintas de `orders_publication_pending`, herramienta de *replay* de la DLT, Flutter. | Opcionales (fase 5) y fuera del alcance obligatorio. | Contadores por estado/DLT/duplicado con Micrometer y una regla por tasa de DLT. |
+
+Riesgos residuales añadidos en la fase 4:
+
+- `/prometheus` comparte el puerto y no tiene autenticación (T-31). No lleva identificadores de pedidos ni de clientes.
+- ADR-006 dice que `order-processor` "solo sirve `health`": ahora sirve también `prometheus`. La excepción de
+  `spring-webmvc` sigue siendo válida (no renderiza SSE ni XSLT), pero debe releerse al migrar a Boot 4.
+- El gauge consulta MongoDB en cada *scrape* (con tope de 2 s); un *scrape* muy frecuente suma carga de lectura
+  (consulta sobre el índice parcial de `PENDING`).
+- `TopicProvisioningIT` tarda unos 3 minutos: la suite `verify` completa ronda los 5 minutos en CI.
+
 ## 6. Siguiente cambio con más tiempo
 
-*(se completa al cerrar el alcance obligatorio)*
+1. Una suite QA que publique un pedido y compruebe el resultado (perfil `qa` con acceso controlado a la red `data`,
+   sin romper RS-10).
+2. Los E2E pendientes de la tabla anterior (MongoDB caído, proceso muerto, *replay*).
+3. Contadores y temporizadores del Anexo B, y puerto de gestión separado para `/prometheus`.
