@@ -1,7 +1,7 @@
 package com.b2b.orders.infrastructure.http;
 
-import com.b2b.orders.domain.failure.ExternalDefinitiveException;
-import com.b2b.orders.domain.failure.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalDefinitiveException;
+import com.b2b.orders.application.port.out.ExternalTarget;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;

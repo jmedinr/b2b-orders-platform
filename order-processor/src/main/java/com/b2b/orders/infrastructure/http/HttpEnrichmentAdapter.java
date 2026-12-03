@@ -3,7 +3,7 @@ package com.b2b.orders.infrastructure.http;
 import com.b2b.orders.application.port.out.Enrichment;
 import com.b2b.orders.application.port.out.OrderEnrichmentPort;
 import com.b2b.orders.application.port.out.TransientInfrastructureException;
-import com.b2b.orders.domain.failure.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalTarget;
 import com.b2b.orders.domain.model.Client;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;

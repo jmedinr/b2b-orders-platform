@@ -17,9 +17,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.b2b.orders.application.port.out.Enrichment;
-import com.b2b.orders.domain.failure.ExternalDefinitiveException;
-import com.b2b.orders.domain.failure.ExternalTarget;
-import com.b2b.orders.domain.failure.ExternalTransientException;
+import com.b2b.orders.application.port.out.ExternalDefinitiveException;
+import com.b2b.orders.application.port.out.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalTransientException;
 import com.b2b.orders.domain.model.ClientStatus;
 import com.b2b.orders.domain.model.ProductLookup;
 import com.b2b.orders.domain.model.TaxCategory;

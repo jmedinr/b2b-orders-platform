@@ -11,6 +11,11 @@ import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.PublicationState;
 import com.b2b.orders.domain.model.StoredResult;
 import com.mongodb.ErrorCategory;
+import com.mongodb.MongoConnectionPoolClearedException;
+import com.mongodb.MongoNotPrimaryException;
+import com.mongodb.MongoSocketException;
+import com.mongodb.MongoTimeoutException;
+import com.mongodb.MongoWriteConcernException;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.CountOptions;
@@ -23,6 +28,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import com.b2b.orders.infrastructure.observability.EventLog;
@@ -53,12 +59,48 @@ public class MongoOrderRepository implements OrderRepositoryPort {
 
     @Override
     public Optional<StoredResult> findCurrent(String orderId) {
-        return Optional.ofNullable(orders.find(Filters.eq(ID, orderId)).first())
-                .map(OrderDocumentMapper::fromDocument);
+        return translated(() -> doFindCurrent(orderId));
     }
 
     @Override
     public SaveOutcome save(ProcessedOrder processed) {
+        return translated(() -> doSave(processed));
+    }
+
+    @Override
+    public FailureSaveOutcome saveTechnicalFailure(ProcessedOrder failed) {
+        return translated(() -> doSaveTechnicalFailure(failed));
+    }
+
+    @Override
+    public void markPublished(String orderId, String resultEventId) {
+        translated(() -> {
+            doMarkPublished(orderId, resultEventId);
+            return null;
+        });
+    }
+
+    @Override
+    public long countPendingPublications(Instant processedBefore) {
+        return translated(() -> doCountPendingPublications(processedBefore));
+    }
+
+    /** The only place that knows which driver exceptions heal by themselves: the rest of the system sees one type. */
+    private static <T> T translated(Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (MongoTimeoutException | MongoSocketException | MongoNotPrimaryException | MongoWriteConcernException
+                | MongoConnectionPoolClearedException e) {
+            throw new TransientInfrastructureException("MongoDB unavailable: " + e.getClass().getSimpleName(), e);
+        }
+    }
+
+    private Optional<StoredResult> doFindCurrent(String orderId) {
+        return Optional.ofNullable(orders.find(Filters.eq(ID, orderId)).first())
+                .map(OrderDocumentMapper::fromDocument);
+    }
+
+    private SaveOutcome doSave(ProcessedOrder processed) {
         Document replacement = OrderDocumentMapper.toDocument(processed);
         String orderId = processed.order().orderId();
         long version = processed.order().eventVersion();
@@ -77,8 +119,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         throw contention("save");
     }
 
-    @Override
-    public FailureSaveOutcome saveTechnicalFailure(ProcessedOrder failed) {
+    private FailureSaveOutcome doSaveTechnicalFailure(ProcessedOrder failed) {
         Document replacement = OrderDocumentMapper.toDocument(failed);
         String orderId = failed.order().orderId();
         long version = failed.order().eventVersion();
@@ -101,8 +142,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         throw contention("saveTechnicalFailure");
     }
 
-    @Override
-    public void markPublished(String orderId, String resultEventId) {
+    private void doMarkPublished(String orderId, String resultEventId) {
         Bson filter = Filters.and(Filters.eq(ID, orderId), Filters.eq(PUBLICATION_EVENT_ID, resultEventId),
                 Filters.eq(PUBLICATION_STATUS, PublicationState.PENDING.name()));
         Bson update = Updates.combine(Updates.set(PUBLICATION_STATUS, PublicationState.PUBLISHED.name()),
@@ -112,8 +152,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         }
     }
 
-    @Override
-    public long countPendingPublications(Instant processedBefore) {
+    private long doCountPendingPublications(Instant processedBefore) {
         return orders.countDocuments(Filters.and(Filters.eq(PUBLICATION_STATUS, PublicationState.PENDING.name()),
                 Filters.lt(PROCESSED_AT, Date.from(processedBefore))),
                 new CountOptions().maxTime(PENDING_COUNT_TIMEOUT_MS, TimeUnit.MILLISECONDS));

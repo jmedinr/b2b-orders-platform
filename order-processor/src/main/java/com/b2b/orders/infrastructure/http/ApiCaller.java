@@ -5,9 +5,9 @@ import static com.b2b.orders.infrastructure.http.ApiContract.HEADER_ORDER_ID;
 import static com.b2b.orders.infrastructure.http.ApiContract.MEDIA_JSON;
 
 import com.b2b.orders.application.port.out.TransientInfrastructureException;
-import com.b2b.orders.domain.failure.ExternalDefinitiveException;
-import com.b2b.orders.domain.failure.ExternalTarget;
-import com.b2b.orders.domain.failure.ExternalTransientException;
+import com.b2b.orders.application.port.out.ExternalDefinitiveException;
+import com.b2b.orders.application.port.out.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalTransientException;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
