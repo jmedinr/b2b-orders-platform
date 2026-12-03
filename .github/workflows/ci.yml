@@ -46,8 +46,10 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
         run: go vet ./...
-      - name: Test (race detector)
-        run: go test -race -count=1 ./...
+      - name: Test (race detector, coverage gate 90%)
+        run: |
+          go test -race -count=1 -coverprofile=c.out ./internal/...
+          go tool cover -func=c.out | awk '/^total:/ {sub("%","",$3); if ($3+0 < 90) {print "coverage " $3 "% < 90%"; exit 1}}'
       - name: Vulnerabilities (govulncheck)
         run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
@@ -74,8 +76,8 @@ jobs:
         run: npm run typecheck
       - name: Lint (no --fix, zero warnings)
         run: npm run lint:ci
-      - name: Unit tests
-        run: npm test
+      - name: Unit tests (coverage gate 90%)
+        run: npm run test:cov
       - name: Endpoint tests (Supertest)
         run: npm run test:e2e
       - name: Vulnerabilities (runtime dependencies)

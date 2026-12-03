@@ -65,17 +65,18 @@ cmd_test() {
   echo "== products-api (Go): vet + tests with the race detector"
   # The whole checkout, read-only: the tests compare against contracts/ and cannot leave files behind.
   docker run --rm -v "${root}:/src:ro" -w /src/products-api -e GOFLAGS=-buildvcs=false \
-    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 ./...'
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 -coverprofile=/tmp/c.out ./internal/... && go tool cover -func=/tmp/c.out | awk '"'"'/^total:/ {sub("%","",$3); if ($3+0 < 90) {print "coverage " $3 "% < 90%"; exit 1}}'"'"''
   echo "== clients-api (NestJS): typecheck, lint, unit and endpoint tests"
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
   # contracts/ is mounted read-only next to /src, where the tests expect it (../contracts, as in the repository).
   docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -v "${root}/contracts:/contracts:ro" \
-    -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
+    -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm run -s test:cov -- --silent && npm run -s test:e2e -- --silent'
   echo "== order-processor (Java): build and tests (*IT classes need Docker for Testcontainers: they run in CI and with ./mvnw verify on the host)"
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
-  docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
-    sh -c 'sh ./mvnw -B -q -C verify -DskipITs'
+  docker run --rm -v "${root}/order-processor:/src" -v /src/target -v "${root}/contracts:/contracts:ro" -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
+    sh -c 'sh ./mvnw -B -q -C verify -DskipITs -Djacoco.skip=true'
   echo "NOTE: order-processor integration tests (*IT, Testcontainers) were SKIPPED: this container has no Docker."
+  echo "      The JaCoCo 90% gate is skipped too (it needs unit+IT coverage together); it is enforced by ./mvnw verify and CI."
   echo "      Run them with: cd order-processor && ./mvnw -B verify   (needs Docker; CI runs them too)"
   echo "All tests passed"
 }
