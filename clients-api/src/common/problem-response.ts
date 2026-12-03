@@ -13,6 +13,15 @@ function problemType(code: string): string {
   return PROBLEM_TYPE_PREFIX + code.toLowerCase().replaceAll('_', '-');
 }
 
+/** Characters that are safe in a path as they are; everything else (raw `<`, quotes, non-ASCII...) is encoded. */
+const UNSAFE_PATH_CHARACTER = /[^A-Za-z0-9\-._~!$&'()*+,;=:@/%]/g;
+
+/** The request path with every character outside the URL-safe set percent-encoded, whatever the client sent. */
+export function safeInstance(originalUrl: string): string {
+  const path = originalUrl.split('?', 1)[0] ?? '';
+  return path.replace(UNSAFE_PATH_CHARACTER, encodeURIComponent);
+}
+
 /** Completes a draft with what only the request knows. */
 export function buildProblem(
   draft: ProblemDraft,
@@ -25,8 +34,8 @@ export function buildProblem(
     title: draft.title ?? kind.title,
     status: draft.status ?? kind.status,
     detail: draft.detail,
-    // Raw (still escaped) path: decoded client input such as %3C or %0A is never echoed back.
-    instance: req.originalUrl.split('?', 1)[0],
+    // Never the decoded path, and never raw characters either: see safeInstance.
+    instance: safeInstance(req.originalUrl),
     code: draft.code,
     correlationId: correlationIdOf(res),
     timestamp: new Date().toISOString(),

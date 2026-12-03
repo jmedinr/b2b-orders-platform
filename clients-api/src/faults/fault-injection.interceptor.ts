@@ -12,7 +12,8 @@ import { faultFor } from './faults';
 
 /**
  * Answers the fault ids before the request reaches validation and the controller. Registered only when fault
- * injection is enabled (AppModule.forRoot); every other request goes through untouched.
+ * injection is enabled (AppModule.forRoot). It is a global interceptor, but it only acts on routes that have a
+ * `:clientId` path parameter; every other route and every other client id goes through untouched.
  */
 @Injectable()
 export class FaultInjectionInterceptor implements NestInterceptor {

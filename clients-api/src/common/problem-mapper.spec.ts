@@ -27,10 +27,34 @@ describe('toProblemDraft', () => {
     expect(draft.detail).not.toContain('secret');
   });
 
-  it('maps an Express-style error with a status property', () => {
+  it('maps the URIError Express raises for a bad percent-encoding to INVALID_PARAMETER', () => {
+    const error = Object.assign(new URIError("Failed to decode param '%E0'"), {
+      status: 400,
+      statusCode: 400,
+    });
+
+    const draft = toProblemDraft(error);
+
+    expect(draft.code).toBe('INVALID_PARAMETER');
+    expect(draft.detail).not.toContain('%E0');
+  });
+
+  it('keeps the status of an exposed http-error (what body parsers raise)', () => {
     expect(
-      toProblemDraft({ status: 400, message: 'Failed to decode' }),
+      toProblemDraft({ status: 413, expose: true, message: 'too large' }),
+    ).toMatchObject({ code: 'REQUEST_REJECTED', status: 413 });
+    expect(
+      toProblemDraft({ status: 400, expose: true, message: 'bad' }),
     ).toMatchObject({ code: 'INVALID_PARAMETER' });
+  });
+
+  it.each([
+    ['a status without expose', { status: 400 }],
+    ['expose false', { status: 404, expose: false }],
+    ['a statusCode only', { statusCode: 404, expose: true }],
+    ['an out-of-range exposed status', { status: 200, expose: true }],
+  ])('treats %s as an unexpected failure (500)', (_name, failure) => {
+    expect(toProblemDraft(failure).code).toBe('INTERNAL_ERROR');
   });
 
   it('maps a 404 to REQUEST_REJECTED keeping the status, never a business code', () => {

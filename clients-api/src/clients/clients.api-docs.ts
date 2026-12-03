@@ -1,6 +1,6 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { HTTP_NOT_FOUND } from '../common/http';
+import { HTTP_NOT_FOUND, HTTP_OK } from '../common/http';
 import { ProblemCode } from '../common/problem';
 import {
   ApiCommonProblemResponses,
@@ -10,6 +10,8 @@ import {
 } from '../common/problem-api-docs';
 import { ClientResponseDto } from './dto/client-response.dto';
 
+// A literal on purpose: the example is documentation, and deriving it from the seed would make the controller
+// depend (transitively) on the data it must not know about (RNF-08).
 const CLIENT_EXAMPLE = {
   clientId: 'CLI-99821',
   name: 'Distribuidora Central',
@@ -28,7 +30,7 @@ export function ApiGetClient(): MethodDecorator {
     }),
     ApiTraceabilityHeaders(),
     ApiResponse({
-      status: 200,
+      status: HTTP_OK,
       description: 'Client found.',
       headers: CORRELATION_ID_RESPONSE_HEADERS,
       type: ClientResponseDto,

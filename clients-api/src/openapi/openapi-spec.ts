@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { dump } from 'js-yaml';
+import { APP_OPTIONS } from '../common/app-options';
 import { AppModule } from '../app.module';
 import { SERVICE_NAME } from '../config';
 
@@ -60,7 +61,7 @@ export async function generateSpecYaml(): Promise<string> {
   const app = await NestFactory.create<NestExpressApplication>(
     // Fault injection changes no documented behaviour: the contract never depends on the flag.
     AppModule.forRoot({ faultInjectionEnabled: false }),
-    { logger: false },
+    { ...APP_OPTIONS, logger: false },
   );
   try {
     const body = dump(buildOpenApiDocument(app), {

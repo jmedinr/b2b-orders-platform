@@ -16,6 +16,7 @@ export const ORDER_ID_MAX_LENGTH = 64;
 export const CORRELATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 export const ORDER_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 
+export const HTTP_OK = 200;
 export const HTTP_BAD_REQUEST = 400;
 export const HTTP_NOT_FOUND = 404;
 export const HTTP_TOO_MANY_REQUESTS = 429;

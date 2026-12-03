@@ -2,11 +2,9 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Server } from 'node:http';
 import { AppModule } from './app.module';
+import { APP_OPTIONS } from './common/app-options';
 import { configureApp } from './common/configure-app';
-import {
-  FAULT_INVALID_PARAMETER_ID,
-  FAULT_RATE_LIMITED_ID,
-} from './faults/faults';
+import { warnIfFaultInjectionEnabled } from './faults/fault-injection-warning';
 import { AppConfig, loadConfig, SERVICE_NAME } from './config';
 import { ServiceJsonLogger } from './logging/service-json-logger';
 
@@ -21,9 +19,7 @@ async function bootstrap(): Promise<void> {
 
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule.forRoot(config),
-    {
-      logger,
-    },
+    { ...APP_OPTIONS, logger },
   );
   configureApp(app);
   warnIfFaultInjectionEnabled(config, logger);
@@ -35,19 +31,6 @@ async function bootstrap(): Promise<void> {
   await app.listen(config.port);
   applyServerTimeouts(app.getHttpServer());
   logger.log(`server started on port ${config.port}`, 'Bootstrap');
-}
-
-/** The fault ids make the API fail on purpose: it must be impossible to enable them unnoticed. */
-function warnIfFaultInjectionEnabled(
-  config: AppConfig,
-  logger: ServiceJsonLogger,
-): void {
-  if (config.faultInjectionEnabled) {
-    logger.warn(
-      `FAULT INJECTION ENABLED: client ids ${FAULT_RATE_LIMITED_ID} and ${FAULT_INVALID_PARAMETER_ID} simulate failures. Never enable it in production`,
-      'Bootstrap',
-    );
-  }
 }
 
 function applyServerTimeouts(server: Server): void {

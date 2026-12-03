@@ -67,23 +67,35 @@ function fromStatus(status: number): ProblemDraft {
   };
 }
 
-/** Nest exceptions and the HTTP errors raised by Express (bad URI encoding, body parsing) carry a status. */
+/**
+ * Only failures that are meant to reach the client keep their status: Nest exceptions, Express' bad URI
+ * encoding and http-errors flagged `expose` (what Express and body parsers raise for 4xx). Any other error,
+ * even one that happens to carry a `status`, is an unexpected failure (500).
+ */
 function httpStatusOf(exception: unknown): number | undefined {
   if (exception instanceof HttpException) {
     return exception.getStatus();
   }
+  if (exception instanceof URIError) {
+    // Express flags it with status 400 but without `expose`.
+    return HTTP_BAD_REQUEST;
+  }
+  return exposedStatusOf(exception);
+}
+
+function exposedStatusOf(exception: unknown): number | undefined {
   if (typeof exception !== 'object' || exception === null) {
     return undefined;
   }
-  const { status, statusCode } = exception as {
+  const { status, expose } = exception as {
     status?: unknown;
-    statusCode?: unknown;
+    expose?: unknown;
   };
-  const candidate = typeof status === 'number' ? status : statusCode;
-  const isHttpError =
-    typeof candidate === 'number' &&
-    Number.isInteger(candidate) &&
-    candidate >= HTTP_MIN_CLIENT_ERROR &&
-    candidate <= HTTP_MAX_STATUS;
-  return isHttpError ? candidate : undefined;
+  const isExposedHttpError =
+    expose === true &&
+    typeof status === 'number' &&
+    Number.isInteger(status) &&
+    status >= HTTP_MIN_CLIENT_ERROR &&
+    status <= HTTP_MAX_STATUS;
+  return isExposedHttpError ? status : undefined;
 }

@@ -2,6 +2,7 @@ import { LoggerService } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import { AppModule } from '../../src/app.module';
+import { APP_OPTIONS } from '../../src/common/app-options';
 import { configureApp } from '../../src/common/configure-app';
 
 export interface CapturedLogs {
@@ -33,7 +34,8 @@ export async function createTestApp(
     ],
   });
   const moduleRef = await customize(builder).compile();
-  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  const app =
+    moduleRef.createNestApplication<NestExpressApplication>(APP_OPTIONS);
   const logs: CapturedLogs = { info: [], warn: [], error: [] };
   const logger: LoggerService = {
     log: (message: unknown) => void logs.info.push(message),
