@@ -13,6 +13,7 @@ import com.b2b.orders.domain.model.StoredResult;
 import com.mongodb.ErrorCategory;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCollection;
+import com.mongodb.client.model.CountOptions;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.Updates;
@@ -20,6 +21,7 @@ import java.time.Clock;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import com.b2b.orders.infrastructure.observability.EventLog;
@@ -36,6 +38,7 @@ public class MongoOrderRepository implements OrderRepositoryPort {
 
     private static final Logger LOG = LoggerFactory.getLogger(MongoOrderRepository.class);
     private static final int MAX_WRITE_ROUNDS = 3;
+    private static final long PENDING_COUNT_TIMEOUT_MS = 2_000;
     private static final String TF = OrderStatus.TECHNICAL_FAILURE.name();
     private static final List<String> TERMINAL = List.of(OrderStatus.APPROVED.name(), OrderStatus.REJECTED.name());
 
@@ -106,6 +109,12 @@ public class MongoOrderRepository implements OrderRepositoryPort {
         if (orders.updateOne(filter, update).getMatchedCount() == 0) {
             EventLog.info(LOG, "PUBLISHED_MARK_SKIPPED", "publication already marked or replaced by a newer result");
         }
+    }
+
+    @Override
+    public long countPendingPublications() {
+        return orders.countDocuments(Filters.eq(PUBLICATION_STATUS, PublicationState.PENDING.name()),
+                new CountOptions().maxTime(PENDING_COUNT_TIMEOUT_MS, TimeUnit.MILLISECONDS));
     }
 
     /** Version newer than the stored one, or the same event retried after its own TECHNICAL_FAILURE. */

@@ -51,7 +51,6 @@ public class OrderCreatedListener {
         MDC.put(MdcKeys.OFFSET, Long.toString(record.offset()));
         MDC.put(MdcKeys.CORRELATION_ID, correlationId);
         try {
-            EventLog.info(LOG, "RECEIVED", "order event received");
             handle(record, correlationId);
         } finally {
             MDC.clear();
@@ -60,6 +59,7 @@ public class OrderCreatedListener {
 
     private void handle(ConsumerRecord<byte[], byte[]> record, String generatedCorrelationId) {
         if (record.value() != null && record.value().length > maxPayloadBytes) {
+            received();
             invalid(record, "PAYLOAD_TOO_LARGE", Optional.empty(), Optional.empty(), generatedCorrelationId);
             return;
         }
@@ -67,6 +67,7 @@ public class OrderCreatedListener {
         try {
             draft = parser.parse(record.value());
         } catch (MalformedMessageException e) {
+            received();
             invalid(record, "MALFORMED_MESSAGE", Optional.empty(), Optional.empty(), generatedCorrelationId);
             return;
         }
@@ -78,6 +79,7 @@ public class OrderCreatedListener {
             MDC.put(MdcKeys.CORRELATION_ID, id);
         });
         String correlationId = eventId.orElse(generatedCorrelationId);
+        received();
         if (!keyIsAcceptable(record, draft)) {
             invalid(record, "KEY_DOES_NOT_MATCH_ORDER_ID", orderId, eventId, correlationId);
             return;
@@ -87,6 +89,11 @@ public class OrderCreatedListener {
         } catch (InvalidOrderException e) {
             invalid(record, reasonOf(e), orderId, eventId, correlationId);
         }
+    }
+
+    /** Logged once the identifiers are known, so the line already carries orderId and eventId in the MDC. */
+    private static void received() {
+        EventLog.info(LOG, "RECEIVED", "order event received");
     }
 
     private boolean keyIsAcceptable(ConsumerRecord<byte[], byte[]> record, OrderDraft draft) {
@@ -100,8 +107,8 @@ public class OrderCreatedListener {
     private void route(ConsumerRecord<byte[], byte[]> record, ProcessingOutcome outcome, Optional<String> orderId,
             Optional<String> eventId, String correlationId) {
         switch (outcome) {
-            case ProcessingOutcome.Approved approved -> EventLog.info(LOG, "DECIDED", "decision status=APPROVED");
-            case ProcessingOutcome.Rejected rejected -> EventLog.info(LOG, "DECIDED", "decision status=REJECTED");
+            case ProcessingOutcome.Approved approved -> { }
+            case ProcessingOutcome.Rejected rejected -> { }
             case ProcessingOutcome.Duplicate duplicate -> EventLog.info(LOG, "DUPLICATE", "same event already processed");
             case ProcessingOutcome.Stale stale -> EventLog.info(LOG, "STALE", "a newer version is already stored");
             case ProcessingOutcome.VersionConflict conflict -> {
@@ -110,7 +117,6 @@ public class OrderCreatedListener {
                         correlationId);
             }
             case ProcessingOutcome.TechnicalFailure failure -> {
-                EventLog.warn(LOG, "DECIDED", "decision status=TECHNICAL_FAILURE category={}", failure.category());
                 send(record, DltCategory.from(failure.category()), failure.summary(), orderId, eventId, correlationId);
             }
         }

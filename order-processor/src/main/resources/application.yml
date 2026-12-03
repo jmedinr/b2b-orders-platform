@@ -42,7 +42,7 @@ management:
       path-mapping:
         health: health
       exposure:
-        include: health      # nothing else is exposed over HTTP
+        include: health,prometheus   # only these two; env, beans and the rest stay off (HealthEndpointTest)
   endpoint:
     health:
       show-details: never    # no internal topology leaked to callers

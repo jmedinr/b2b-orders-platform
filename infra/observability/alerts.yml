@@ -1,0 +1,28 @@
+# Prometheus alert rules of order-processor (architecture-proposal.md, Annex B). Load them with `rule_files:` and
+# scrape GET /prometheus of the service. Validate with: promtool check rules infra/observability/alerts.yml
+groups:
+  - name: order-processor
+    rules:
+      - alert: OrdersPublicationPending
+        # A result is persisted (PENDING) before it is published and confirmed within milliseconds. Anything still
+        # PENDING for 60 s means the publication is stuck or the redelivery that completes it is not happening.
+        expr: orders_publication_pending > 0
+        for: 60s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Persisted orders are not being published"
+          description: >-
+            {{ $value }} result(s) have been PENDING publication for over 60 s. Check Kafka availability and the
+            order-processor logs (events PERSISTED without PUBLISHED); see "Cómo investigar un pedido" in
+            docs/architecture-proposal.md, Annex B.
+      - alert: OrdersPublicationPendingUnknown
+        # The gauge is NaN when MongoDB cannot be read, and absent when the service is not scraped. Either way the
+        # previous rule cannot fire, so "no data" is its own alert instead of looking healthy.
+        expr: (orders_publication_pending != orders_publication_pending) or absent(orders_publication_pending)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending publications cannot be measured"
+          description: "orders_publication_pending is NaN or missing for 5 minutes: MongoDB unreachable or no scrape."

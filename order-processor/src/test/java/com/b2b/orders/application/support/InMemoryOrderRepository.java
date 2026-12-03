@@ -25,6 +25,11 @@ public class InMemoryOrderRepository implements OrderRepositoryPort {
     }
 
     @Override
+    public long countPendingPublications() {
+        return byOrderId.values().stream().filter(e -> e.publication() == PublicationState.PENDING).count();
+    }
+
+    @Override
     public SaveOutcome save(ProcessedOrder processed) {
         String orderId = processed.order().orderId();
         Entry current = byOrderId.get(orderId);

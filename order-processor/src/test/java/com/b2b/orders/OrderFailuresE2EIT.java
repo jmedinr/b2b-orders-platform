@@ -118,6 +118,7 @@ class OrderFailuresE2EIT extends AbstractE2EIT {
                 stored("ORD-PENDING-1").get("publication", Document.class).getString("status")).isEqualTo("PUBLISHED"));
         update("ORD-PENDING-1", new Document("publication.status", "PENDING").append("publication.publishedAt", null));
         int callsBefore = apis.getAllServeEvents().size();
+        assertThat(meters.get("orders_publication_pending").gauge().value()).isEqualTo(1.0);
 
         publish("ORD-PENDING-1", payload);
 
@@ -128,6 +129,7 @@ class OrderFailuresE2EIT extends AbstractE2EIT {
         assertThat(apis.getAllServeEvents()).hasSize(callsBefore);
         await().atMost(WAIT).untilAsserted(() -> assertThat(
                 stored("ORD-PENDING-1").get("publication", Document.class).getString("status")).isEqualTo("PUBLISHED"));
+        assertThat(meters.get("orders_publication_pending").gauge().value()).isZero();
     }
 
     @Test
