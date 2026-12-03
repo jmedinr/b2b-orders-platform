@@ -10,10 +10,15 @@ Kafka (orders.created.v1) → order-processor (Java 21 / Spring Boot 3)
                                └─→ Kafka (orders.processed.v1 | orders.processing.dlt)
 ```
 
-> **Estado:** construcción incremental. Toda la topología ya se despliega en contenedores (*walking skeleton*);
-> los servicios exponen por ahora solo su *healthcheck* y reciben funcionalidad fase a fase (ver
-> [plan](docs/architecture-proposal.md#12-plan-de-implementación-incremental) y
-> [notas de implementación](docs/implementation-notes.md)).
+> **Estado:** fases 0 a 4 del [plan](docs/architecture-proposal.md#12-plan-de-implementación-incremental)
+> implementadas. Siguen en 🟡 elementos obligatorios: E2E con MongoDB caído, E2E con el proceso muerto entre persistir
+> y publicar, y *replay* de la DLT (con su E2E). Detalle, desviaciones y riesgos residuales en las
+> [notas de implementación](docs/implementation-notes.md#5-riesgos-residuales) y en
+> [requisitos](docs/requirements-and-threat-model.md).
+
+**Documentación:** [propuesta de arquitectura](docs/architecture-proposal.md) (escrita antes de implementar) ·
+[notas de implementación](docs/implementation-notes.md) · [liderazgo técnico](docs/technical-leadership.md) ·
+[requisitos y amenazas](docs/requirements-and-threat-model.md) · [ADRs](docs/adr) · [contratos](contracts).
 
 ## Guía rápida para evaluadores
 
@@ -247,6 +252,33 @@ El resultado (`APPROVED`, con las cifras del ejemplo de salida del enunciado, 21
 segundo resultado). El script rechaza `production`. Es una ayuda manual: no forma parte del despliegue ni del *smoke
 test*, que siguen sin comprobaciones funcionales.
 
+### Verificar un pedido de extremo a extremo
+
+1. Publica el evento (arriba) y lee el resultado en `orders.processed.v1` (o la DLT con `--topic orders.processing.dlt`;
+   las cabeceras `x-*` se ven con `--property print.headers=true`).
+2. MongoDB, el estado persistido del pedido (`publication.status` pasa de `PENDING` a `PUBLISHED`):
+
+   ```sh
+   docker compose -p b2b-orders-dev exec mongodb mongosh --quiet orders --eval 'db.orders.find({_id: "ORD-MX-000147"}, {status: 1, eventVersion: 1, totals: 1, "publication.status": 1}).toArray()'
+   ```
+
+3. Logs: una línea JSON por transición con `event` (`RECEIVED`, `ENRICHED`, `DECIDED`, `PERSISTED`, `PUBLISHED`,
+   `DLT_SENT`, `DUPLICATE`, `STALE`, `VERSION_CONFLICT`, `INVALID`), y `orderId`, `eventId`, `correlationId`,
+   `partition` y `offset` en cada línea:
+   `docker compose -p b2b-orders-dev logs order-processor | grep ORD-MX-000147`.
+4. Si un pedido no aparece aprobado ni rechazado: [cómo investigarlo](docs/architecture-proposal.md#anexo-b--observabilidad).
+
+### Observabilidad
+
+`order-processor` expone **solo** `GET /health` y `GET /prometheus` (formato Prometheus; `env`, `beans` y el resto
+no se exponen: lo comprueba `HealthEndpointTest`). La métrica obligatoria es `orders_publication_pending`: resultados
+persistidos **hace más de 60 s** cuya publicación sigue `PENDING` (Anexo B), leída de MongoDB en cada *scrape* (`NaN`
+si MongoDB no responde; el aviso en logs sale solo al pasar a no disponible).
+La regla de alerta versionada está en [`infra/observability/alerts.yml`](infra/observability/alerts.yml)
+(`> 0` durante 30 s, y otra por métrica ausente o `NaN`); CI la valida con `promtool check` y `promtool test rules`
+([`alerts.test.yml`](infra/observability/alerts.test.yml)). Las demás métricas del
+Anexo B siguen siendo una propuesta (fase 5, opcional).
+
 ### Probar las APIs
 
 Con el entorno de desarrollo levantado (`./run.sh up`):
@@ -439,7 +471,29 @@ feature/* ──PR──▶ release ──PR──▶ main
 7. ***Security***: activar *Secret scanning* con *Push protection*, *Dependabot alerts* y *security updates*, y
    *Private vulnerability reporting*.
 
+## Uso de herramientas de IA
+
+Esta sección recoge hechos del desarrollo; el autor debe completarla y revisarla (PDF §16).
+
+- **Herramienta:** Claude Code orquestó subagentes especializados (`developer`, `code-reviewer`, `security-reviewer`
+  y `debugger`); cada fase pasó una revisión de código y una de seguridad en paralelo.
+- **Decisiones del autor:** los entornos (staging es el único entorno de pruebas), la separación entre despliegue y QA
+  (QA escribe la marca "verificado en staging"), la identidad de git, la regla de leer primero la guía del
+  enunciado y que `taxRegime SIMPLIFIED` se trata como `GENERAL` (PDF §7).
+- **Integración:** el autor aprobó e integró cada PR tras un CI en verde. Las verificaciones en staging se hicieron con
+  su autorización explícita.
+- **Verificado personalmente / para qué se usó la IA en detalle:** *[TODO autor: completar]*.
+- **Sugerencia descartada:** *[TODO autor: el PDF §16 pide un ejemplo real; elegir y redactar]*.
+
 ## Limitaciones conocidas
+
+- **`/prometheus` comparte el puerto HTTP del servicio** (y `/health`), sin autenticación; no contiene datos de
+  pedidos ni de clientes. En producción: puerto de gestión separado o red de monitoreo (T-31).
+- **No hay prueba automática que mate el proceso** entre persistir y publicar; la reanudación `PENDING` se prueba
+  reponiendo el estado en MongoDB y re-entregando el evento (E2E fase 4).
+- **No hay suite QA que publique un pedido en Kafka y compruebe el resultado:** la suite `e2e/` (RS-10) solo ve las APIs.
+  Siguiente paso: perfil `qa` con acceso controlado a la red `data`.
+- **Métricas distintas de `orders_publication_pending` y Flutter** no se implementaron (opcionales).
 
 - **Sin credenciales en local:** Kafka y MongoDB no usan autenticación ni TLS. Los puertos del host solo escuchan
   en `127.0.0.1`, pero **el límite de confianza es la red de Compose**: cualquier contenedor de la red `data`

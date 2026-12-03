@@ -102,6 +102,7 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-03 | Al añadir `spring-kafka` y Testcontainers, `osv-scanner` (que resuelve el árbol transitivo del `pom.xml`) informó de 12 avisos en `lz4-java` 1.10.1 y `snappy-java` 1.1.10.5 (de `kafka-clients`), `commons-compress` 1.24.0 y `commons-lang3` 3.17.0 (de Testcontainers). | `dependencyManagement` fija `lz4-java` 1.11.4, `snappy-java` 1.1.10.12, `commons-compress` 1.28.0 y `commons-lang3` 3.22.0 (versiones exactas, con un comentario para retirarlas cuando Kafka y Testcontainers las actualicen). Sin excepciones en `osv-scanner.toml`. | Política de RS-11: Alta/Crítica con corrección disponible se corrige. Las versiones nuevas dependen de que el contrato binario de esas librerías sea estable; `KafkaAdaptersIT` y el E2E pasan con ellas. |
 | 2026-12-03 | `HttpEnrichmentAdapterTest` (404 sin cuerpo del contrato) fallaba siempre al ejecutarse sola: 2 llamadas en vez de 1. | **Causa raíz: arranque en frío, no un reintento oculto del JDK.** El primer envío de una JVM fría (hilo selector, `SSLContext` por defecto) superaba el *read timeout* reducido de la prueba (800 ms): el log mostraba `EXTERNAL_RETRY … reason=HttpTimeoutException` en el intento 1, es decir, nuestro propio bucle contando un intento real. Las pruebas calientan el cliente JDK una vez en `@BeforeAll`. | El `HttpClient` del JDK solo reintenta de forma transparente un GET sobre una conexión *keep-alive* que resulta cerrada antes de recibir respuesta, como máximo una vez por intento lógico, y es indetectable desde la API. Riesgo residual aceptado: en producción un arranque en frío con el *read timeout* de 1,5 s también cuenta como intento (sigue acotado a 3 intentos lógicos y al presupuesto de 10 s). |
 | 2026-12-03 | Presupuesto duro de 10 s por pedido. | La espera de cada intento es `min(read + connect, presupuesto restante)`, no solo el *timeout* de la petición: una llamada en vuelo se corta cuando vence el presupuesto (`should_cut_a_call_still_in_flight_when_the_order_budget_expires`). | Antes una llamada podía sobrepasar el presupuesto hasta `read + connect`. |
+| 2026-12-03 | Anexo B: `DECIDED` se registra antes de `PERSISTED`; el gauge `orders_publication_pending` cuenta los persistidos sin publicar, "con alerta si alguno supera 60 s". | `DECIDED` sale por el puerto `DecisionObserver` (la capa `application` sigue sin *logger*) justo tras decidir; `RECEIVED` se registra al conocer `orderId` y `eventId` (antes salía sin ellos en el MDC). El gauge cuenta los `PENDING` con `processedAt` de hace más de 60 s en cada *scrape* (índice parcial `publication.status` + `processedAt`); la alerta es `> 0` con `for: 30s`. `NaN` si MongoDB no responde, con su propia alerta; el aviso en logs solo al cambiar de estado. | Un `PENDING` reciente es operación normal (milisegundos): contarlo con alerta `> 0` daría falsos positivos bajo carga sostenida. Calcular la edad en la consulta evita estado en memoria que se pierda al reiniciar. `promtool test rules` cubre carga sin atascos, atasco y `NaN`/ausente. |
 
 ## 3. Deuda técnica consciente
 
@@ -128,7 +129,6 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Pendiente | Motivo | Siguiente paso |
 |---|---|---|
 | Suite QA (`e2e/`) que publique el evento de ejemplo y compruebe el resultado. | `qa-e2e` solo está en la red `apps` y Kafka vive en `data` (RS-10): necesitaría atravesar el aislamiento que el *smoke test* verifica. | Fase 4: un contenedor QA con acceso a `data` bajo el perfil `qa`, o `GET /orders/{orderId}` (Fase 5) para verificar sin tocar Kafka. |
-| Fase 4: E2E de duplicado, conflicto, obsoleto, fallos (transitorio, definitivo, reanudación `PENDING`), gauge de `PENDING`, logs con MDC probados, CI. | Los adaptadores ya los implementan y tienen pruebas de integración propias (ver `requirements-and-threat-model.md`); falta el E2E completo. | Fase 4 del plan (§12). |
 
 ## 5. Riesgos residuales
 
@@ -138,6 +138,26 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | Kafka y MongoDB sin autenticación: el límite de confianza es la red de Compose. | Redes separadas (`data` / `apps`): solo `order-processor` alcanza Kafka y MongoDB. Lo verifica el *smoke test*. En staging y production no se publican en el host; en desarrollo manual, solo en `127.0.0.1`. |
 | Sin ramas protegidas mientras el repositorio sea privado: un push directo a `release` o `main` se salta el CI. | Disciplina organizativa; production solo despliega imágenes que pasaron staging. Al hacer público el repositorio se protegen `release` y `main` con el check `ci` (README). |
 
+Pendientes tras la fase 4 (se suman a la tabla de la sección 4):
+
+| Pendiente | Motivo | Siguiente paso |
+|---|---|---|
+| E2E con MongoDB detenido (RF-21) y con el proceso muerto entre persistir y publicar (RNF-02). | La reanudación `PENDING` se prueba reponiendo el estado en MongoDB y re-entregando el evento; la política de reintento sin límite la cubre `KafkaAdaptersIT`. Detener contenedores dentro de una prueba es lento y frágil. | Prueba con `docker pause` sobre el contenedor de Testcontainers y un proceso hijo al que se envía `kill -9`. |
+| E2E de *replay* de un TF y de v1 → v2 con dos eventos de salida (RF-16, RF-17). | Cubiertos a nivel de repositorio (`MongoOrderRepositoryIT`). | Ampliar `OrderFailuresE2EIT`. |
+| Métricas del Anexo B distintas de `orders_publication_pending`, herramienta de *replay* de la DLT, Flutter. | Opcionales (fase 5) y fuera del alcance obligatorio. | Contadores por estado/DLT/duplicado con Micrometer y una regla por tasa de DLT. |
+
+Riesgos residuales añadidos en la fase 4:
+
+- `/prometheus` comparte el puerto y no tiene autenticación (T-31). No lleva identificadores de pedidos ni de clientes.
+- ADR-006 dice que `order-processor` "solo sirve `health`": ahora sirve también `prometheus`. La excepción de
+  `spring-webmvc` sigue siendo válida (no renderiza SSE ni XSLT), pero debe releerse al migrar a Boot 4.
+- El gauge consulta MongoDB en cada *scrape* (con tope de 2 s); un *scrape* muy frecuente suma carga de lectura
+  (consulta sobre el índice parcial de `PENDING`).
+- `TopicProvisioningIT` tarda unos 3 minutos: la suite `verify` completa ronda los 5 minutos en CI.
+
 ## 6. Siguiente cambio con más tiempo
 
-*(se completa al cerrar el alcance obligatorio)*
+1. Una suite QA que publique un pedido y compruebe el resultado (perfil `qa` con acceso controlado a la red `data`,
+   sin romper RS-10).
+2. Los E2E pendientes de la tabla anterior (MongoDB caído, proceso muerto, *replay*).
+3. Contadores y temporizadores del Anexo B, y puerto de gestión separado para `/prometheus`.

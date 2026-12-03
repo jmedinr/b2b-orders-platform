@@ -62,6 +62,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <dependency>
+      <!-- Prometheus text format for GET /prometheus (the publication-pending gauge). Version managed by the Boot BOM. -->
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
 
     <dependency>
       <!-- Kafka client and listener container; KafkaAutoConfiguration is excluded, the adapter configures it all. Managed by Boot. -->
