@@ -51,7 +51,7 @@ for entry in $SERVICES; do
   fi
 done
 
-# shellcheck source=lib/fault-gate.sh
+# shellcheck source=scripts/lib/fault-gate.sh
 . scripts/lib/fault-gate.sh
 
 # The QA suite is a Compose profile that deployments must never start, whatever COMPOSE_PROFILES the shell has.
