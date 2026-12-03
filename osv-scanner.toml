@@ -31,3 +31,17 @@ reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns a
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-01-02T00:00:00Z
 reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in any runtime image; fix requires minimatch 11 (major)"
+
+# spring-webmvc 6.2.19 (order-processor): the fixes exist only in 7.x (Spring Boot 4), which the challenge excludes
+# (Boot 3.x is a constraint). Not reachable: the web layer only serves the actuator /health endpoint; there is no
+# SSE endpoint rendering fragments and no XsltView. Exit: Boot 4 migration (ADR-006). Expires in 3 months.
+
+[[IgnoredVulns]]
+id = "GHSA-j9f9-w8pj-32f8"
+effectiveUntil = 2027-03-01T00:00:00Z
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+
+[[IgnoredVulns]]
+id = "GHSA-pc63-qcmh-9cmg"
+effectiveUntil = 2027-03-01T00:00:00Z
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health: no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"

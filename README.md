@@ -112,7 +112,7 @@ clients-api ──healthy──────────────────�
 |---|---|---|---|
 | `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
 | `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | `GET /clients/{clientId}` (ver [Probar las APIs](#probar-las-apis)) |
-| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Esqueleto: solo *healthcheck* |
+| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Dominio y caso de uso (Fase 2); adaptadores HTTP, MongoDB y Kafka cableados (Fase 3); consume `orders.created.v1`, publica `orders.processed.v1` y `orders.processing.dlt`; `GET /health` es *liveness* |
 
 `GET /health` significa *liveness* en los tres: "el proceso funciona", sin comprobar dependencias. La
 *readiness* (dependencias disponibles) se expondrá aparte cuando un servicio las use.
@@ -218,6 +218,34 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 | todos | `PORT` | `8081` / `8082` / `8080` | Puerto HTTP dentro del contenedor (1–65535) |
 | todos | `SHUTDOWN_TIMEOUT` | `10s` | Tiempo máximo de drenaje al apagar. En `clients-api`, segundos enteros (`10s`); al vencer, el proceso termina igualmente |
 | `products-api`, `clients-api` | `FAULT_INJECTION_ENABLED` | `false` | Activa los identificadores que simulan fallos (solo `true` o `false`). Se pasa desde el host: `FAULT_INJECTION_ENABLED=true ./run.sh up`. En production siempre es `false` (`deploy.sh` lo fuerza y comprueba la configuración de los contenedores en marcha; si no, hace *rollback*). En dev y staging, `./run.sh e2e` verifica que el comportamiento coincide con lo configurado. Con un valor distinto de `true`/`false` el servicio no arranca |
+| `order-processor` | `KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` | Brokers de Kafka |
+| `order-processor` | `KAFKA_GROUP_ID` | `order-processor` | *Consumer group* de `orders.created.v1` |
+| `order-processor` | `KAFKA_CONCURRENCY` | `3` | Hilos del listener (1–32); igual al número de particiones |
+| `order-processor` | `MONGODB_URI` | `mongodb://mongodb:27017/?replicaSet=rs0` | MongoDB (*replica set*: `w: majority`). Puede llevar credenciales: no se escribe en logs ni en errores |
+| `order-processor` | `MONGODB_DATABASE` | `orders` | Base de datos; la colección es `orders` |
+| `order-processor` | `CLIENTS_API_URL`, `PRODUCTS_API_URL` | `http://clients-api:8082`, `http://products-api:8081` | URL base de las APIs internas (http o https) |
+| `order-processor` | `HTTP_CONNECT_TIMEOUT`, `HTTP_READ_TIMEOUT` | `500ms`, `1500ms` | Timeouts de las llamadas a las APIs |
+| `order-processor` | `HTTP_MAX_ATTEMPTS`, `HTTP_RETRY_AFTER_CAP` | `3`, `2s` | Intentos por llamada (1–5) y tope de la espera por `Retry-After` |
+| `order-processor` | `ORDER_HTTP_BUDGET` | `10s` | Presupuesto duro de todas las llamadas HTTP de un pedido |
+| `order-processor` | `MAX_CONCURRENT_PRODUCT_CALLS` | `8` | Llamadas simultáneas a `products-api` por pedido (1–64) |
+
+Los demás límites de `order-processor` (`order-processor.kafka.*`: `max-poll-records` 3, `max-poll-interval` 5 min, timeouts del productor, *backoff* de infraestructura de 30 s; `order-processor.mongodb.*`: timeouts de 2/3/5 s) son propiedades de Spring con esos valores por defecto, validadas al arrancar; se cambian con las propiedades de Spring (por ejemplo `--order-processor.kafka.max-poll-records=…` o su variable de entorno equivalente).
+
+### Publicar un pedido de ejemplo
+
+Con el entorno levantado (`./run.sh up`; con `FAULT_INJECTION_ENABLED=true` si se quieren provocar fallos), publica el
+evento de `contracts/examples/orders.created.v1.valid.json` (clave = `orderId`, como exige el contrato):
+
+```sh
+sh scripts/publish-sample-order.sh            # dev; también acepta `staging` y un archivo de evento propio
+docker compose -p b2b-orders-dev exec kafka /opt/kafka/bin/kafka-console-consumer.sh   --bootstrap-server kafka:9092 --topic orders.processed.v1 --from-beginning --max-messages 1
+```
+
+El resultado (`APPROVED`, con las cifras del ejemplo de salida del enunciado, 2100.11 en total) aparece en
+`orders.processed.v1`; los logs de `order-processor` muestran una línea por transición (`RECEIVED`, `ENRICHED`,
+`DECIDED`, `PERSISTED`, `PUBLISHED`). Publicar el mismo archivo otra vez muestra la idempotencia (`DUPLICATE`, sin
+segundo resultado). El script rechaza `production`. Es una ayuda manual: no forma parte del despliegue ni del *smoke
+test*, que siguen sin comprobaciones funcionales.
 
 ### Probar las APIs
 
@@ -292,7 +320,8 @@ npm test              # unitarias
 npm run test:e2e      # endpoint y cabeceras de seguridad con Supertest
 
 # order-processor (Java 21, Spring Boot 3.5)
-cd order-processor && ./mvnw -C verify      # Windows: mvnw.cmd -C verify; -C = checksums estrictos
+cd order-processor && ./mvnw -C verify      # Windows: mvnw.cmd -C verify; -C = checksums estrictos.
+                                            # Las clases *IT (Testcontainers: Kafka, MongoDB) necesitan Docker; `./run.sh test` las omite (-DskipITs)
 
 # despliegue completo
 docker compose up -d --build --wait && sh scripts/smoke-test.sh
