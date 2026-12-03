@@ -28,9 +28,14 @@ export const PROBLEM_CODES = {
   productNotAvailableInMarket: 'PRODUCT_NOT_AVAILABLE_IN_MARKET',
   invalidParameter: 'INVALID_PARAMETER',
   serviceUnavailable: 'SERVICE_UNAVAILABLE',
+  clientNotFound: 'CLIENT_NOT_FOUND',
+  rateLimited: 'RATE_LIMITED',
+  requestRejected: 'REQUEST_REJECTED',
 } as const;
 
 export const PROBLEM_SCHEMA_PATH = 'openapi/common/problem.yaml';
 export const PRODUCTS_API_SPEC_PATH = 'openapi/products-api.yaml';
+export const CLIENTS_API_SPEC_PATH = 'openapi/clients-api.yaml';
 
 export const FAULT_PRODUCT_UNAVAILABLE = 'PRD-FAIL-503';
+export const FAULT_CLIENT_RATE_LIMITED = 'CLI-FAIL-429';

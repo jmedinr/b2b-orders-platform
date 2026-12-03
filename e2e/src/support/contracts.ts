@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 import { parse } from 'yaml';
-import { PROBLEM_SCHEMA_PATH, PRODUCTS_API_SPEC_PATH } from './constants';
+import {
+  CLIENTS_API_SPEC_PATH,
+  PROBLEM_SCHEMA_PATH,
+  PRODUCTS_API_SPEC_PATH,
+} from './constants';
 
 export type SchemaValidator = (data: unknown) => void;
 
@@ -36,7 +40,11 @@ export function createContractValidators(contractsDir: string) {
   addFormats(ajv);
 
   const documents = new Map<string, OpenApiDocument>();
-  for (const file of [PROBLEM_SCHEMA_PATH, PRODUCTS_API_SPEC_PATH]) {
+  for (const file of [
+    PROBLEM_SCHEMA_PATH,
+    PRODUCTS_API_SPEC_PATH,
+    CLIENTS_API_SPEC_PATH,
+  ]) {
     const document = loadDocument(contractsDir, file);
     documents.set(file, document);
     // OpenAPI keeps schemas under components/schemas; strict Ajv only knows the JSON Schema container $defs.
@@ -79,6 +87,9 @@ export function createContractValidators(contractsDir: string) {
 
   return {
     expectProblem: validatorFor(PROBLEM_SCHEMA_PATH, 'Problem'),
+    expectClient: validatorFor(CLIENTS_API_SPEC_PATH, 'Client', {
+      closed: true,
+    }),
     expectProduct: validatorFor(PRODUCTS_API_SPEC_PATH, 'Product', {
       closed: true,
     }),

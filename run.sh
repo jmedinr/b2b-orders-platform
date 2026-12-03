@@ -185,6 +185,17 @@ cmd_smoke() {
   sh scripts/smoke-test.sh "$project"
 }
 
+# FAULT_INJECTION_ENABLED a running service was given (false when the variable is absent).
+service_fault_injection() {   # service_fault_injection <project> <service> <env name for messages>
+  local container value
+  container="$(docker compose -p "$1" -f docker-compose.yml ps -q "$2" | head -n 1)" \
+    || die "cannot list the containers of '$3'"
+  [ -n "$container" ] || die "environment '$3' is not running; start it first (./run.sh up, or ./run.sh staging)"
+  value="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" \
+    | sed -n 's/^FAULT_INJECTION_ENABLED=//p')" || die "cannot inspect $2"
+  echo "${value:-false}"
+}
+
 # QA end-to-end suite (e2e/): black-box tests of the running APIs, separate from deployment. It is built and run as
 # the "qa" Compose profile inside the environment's own network; deploy.sh never calls it, and it refuses production
 # (QA data and fault probes do not belong there).
@@ -194,15 +205,15 @@ cmd_smoke() {
 # "this committed code passed QA", the QA image is built from `git archive HEAD` (like the staging images) and
 # HEAD must be the version deployed on staging. dev never marks and builds from the working directory.
 cmd_e2e() {
-  local env="${1:-dev}" project container faults version="" svc src qa_compose
+  local env="${1:-dev}" project faults clients_faults version="" svc src qa_compose
   [ "$env" != "production" ] || die "the QA end-to-end suite does not run against production (dev or staging)"
   project="$(project_of "$env")"
-  container="$(docker compose -p "$project" -f docker-compose.yml ps -q products-api | head -n 1)" \
-    || die "cannot list the containers of '${env}'"
-  [ -n "$container" ] || die "environment '$env' is not running; start it first (./run.sh up, or ./run.sh staging)"
-  # The expected fault-injection state is what the running products-api was actually given.
-  faults="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" \
-    | sed -n 's/^FAULT_INJECTION_ENABLED=//p')" || die "cannot inspect products-api"
+  # The expected fault-injection state is what the running APIs were actually given. Both are deployed with the same
+  # value; if they differ, the environment is inconsistent and QA cannot tell what to expect.
+  faults="$(service_fault_injection "$project" products-api "$env")"
+  clients_faults="$(service_fault_injection "$project" clients-api "$env")"
+  [ "$faults" = "$clients_faults" ] \
+    || die "fault injection differs between services (products-api: ${faults}, clients-api: ${clients_faults}); redeploy '${env}' so both have the same FAULT_INJECTION_ENABLED"
 
   qa_compose="docker-compose.yml"
   export QA_E2E_IMAGE="b2b-orders/qa-e2e:dev"
