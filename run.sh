@@ -76,10 +76,10 @@ cmd_test() {
   # contracts/ is mounted read-only next to /src, where the tests expect it (../contracts, as in the repository).
   docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -v "${root}/contracts:/contracts:ro" \
     -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
-  echo "== order-processor (Java): build and tests"
+  echo "== order-processor (Java): build and tests (*IT classes need Docker for Testcontainers: they run in CI and with ./mvnw verify on the host)"
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
   docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
-    sh -c 'sh ./mvnw -B -q -C verify'
+    sh -c 'sh ./mvnw -B -q -C verify -DskipITs'
   echo "All tests passed"
 }
 

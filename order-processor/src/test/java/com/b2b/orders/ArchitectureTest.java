@@ -70,9 +70,9 @@ class ArchitectureTest {
                     .should().notDependOnEachOther()
                     .ignoreDependency(
                             DescribedPredicate.alwaysTrue(),
-                            com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage(
-                                    "com.b2b.orders.infrastructure.config.."))
-                    .because("each adapter implements one port; only the config package wires them together");
+                            com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage(
+                                    "com.b2b.orders.infrastructure.config..", "com.b2b.orders.infrastructure.observability.."))
+                    .because("each adapter implements one port; only the config package wires them together and observability holds the shared MDC keys");
 
     @ArchTest
     static final ArchRule layers_are_free_of_cycles =
