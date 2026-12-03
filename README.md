@@ -326,14 +326,13 @@ Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y 
 - `qa-e2e` no es un entorno: es un contenedor ejecutor de pruebas (servicio de Compose bajo `profiles: ["qa"]`; un `docker compose up` normal nunca lo
   arranca) que corre contra dev o staging, en la red `apps` de ese entorno y con el mismo endurecimiento que el resto de contenedores. **No admite
   production**: QA no se ejecuta ahí.
-- Hoy cubre `products-api`: `GET /products/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
-  `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `INVALID_PARAMETER`, cabeceras de seguridad y la simulación de fallos. Los
+- Cubre `products-api` (`e2e/src/products-api`) y `clients-api` (`e2e/src/clients-api`): `GET /products/{id}` y `GET /clients/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
+  `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `CLIENT_NOT_FOUND`, `INVALID_PARAMETER`, `REQUEST_REJECTED` (ruta inexistente), cabeceras de seguridad y la simulación de fallos. Los
   cuerpos se validan con `ajv` contra `contracts/openapi` (la imagen incluye una copia del contrato al construirse).
-- `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` del contenedor `products-api` en marcha y se lo pasa a la suite como
-  `FAULT_INJECTION_EXPECTED`: con `true` espera `PRD-FAIL-503` → 503 con `Retry-After`; con `false`, 404
-  `PRODUCT_NOT_FOUND`.
-- Una suite de `clients-api` se añade como `e2e/src/clients-api/*.e2e-spec.ts`; las URL base llegan por
-  `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
+- `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` de los contenedores `products-api` y `clients-api` en marcha (si difieren, falla con un mensaje claro) y se lo pasa a la suite como
+  `FAULT_INJECTION_EXPECTED`: con `true` espera `PRD-FAIL-503` → 503 y `CLI-FAIL-429` → 429, ambos con `Retry-After`; con `false`, 404
+  `PRODUCT_NOT_FOUND` y `CLIENT_NOT_FOUND`.
+- Las URL base llegan por `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
 - **QA es la puerta hacia production**: `./run.sh e2e staging`, si la suite pasa, marca la versión desplegada (etiquetas `staging-verified-<versión>`); el despliegue no marca. La imagen QA se construye desde `git archive HEAD` y `HEAD` debe ser la versión desplegada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue, y el job
   `e2e suite (typecheck, lint)` revisa tipos y *lint* de la suite.
 
