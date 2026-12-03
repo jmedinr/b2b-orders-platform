@@ -15,10 +15,10 @@ un propietario y cualquier cambio pasa por PR con aprobación del propietario y 
 Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.valid.json`, `*.approved.json` y
 `*.rejected.json` debe validar contra su esquema; los `*.invalid-*.json` deben fallar.
 
-`examples/http/` contiene fixtures de respuestas HTTP (`<api>.<operación>.<caso>.json`) a partir de las que el
-**consumidor** (`order-processor`) construye sus stubs WireMock. Su propietario es el equipo consumidor y deben
-validar contra la especificación vigente del proveedor. En `CODEOWNERS`, el directorio requiere la aprobación del
-consumidor y del proveedor afectado.
+**Estado de las fixtures HTTP:** hoy no existe `examples/http/`. Los stubs de WireMock de `order-processor` viven en
+`order-processor/src/test/java/com/b2b/orders/infrastructure/http/HttpTestData.java` y siguen la forma de las
+especificaciones OpenAPI. Trabajo futuro: extraerlos a `examples/http/<api>.<operación>.<caso>.json` (propiedad del
+consumidor, con aprobación del proveedor en `CODEOWNERS`) y validarlos en CI contra la especificación vigente.
 
 ---
 
@@ -168,5 +168,5 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 4. Proveedores:
    - `products-api` valida sus errores contra `common/problem.yaml`.
    - `clients-api` valida sus respuestas reales contra su especificación generada.
-5. Consumidor: los stubs WireMock de `order-processor` salen de fixtures en `examples/http/`, que CI valida contra la
-   especificación vigente.
+5. Consumidor: **pendiente** (trabajo futuro): validar en CI las fixtures de los stubs WireMock contra la especificación
+   vigente; hoy los stubs están en `HttpTestData.java` y no se validan automáticamente.

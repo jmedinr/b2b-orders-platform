@@ -80,6 +80,8 @@ cmd_test() {
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
   docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
     sh -c 'sh ./mvnw -B -q -C verify -DskipITs'
+  echo "NOTE: order-processor integration tests (*IT, Testcontainers) were SKIPPED: this container has no Docker."
+  echo "      Run them with: cd order-processor && ./mvnw -B verify   (needs Docker; CI runs them too)"
   echo "All tests passed"
 }
 
