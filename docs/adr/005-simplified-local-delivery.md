@@ -101,6 +101,26 @@ aparte (`e2e/`; `qa-e2e` no es un entorno sino un contenedor ejecutor de pruebas
 entorno ya levantado. `deploy.sh` nunca la invoca, y `run.sh` se niega a ejecutarla contra production. El CI la
 ejecuta contra staging como un paso propio, tras el despliegue. **La marca `staging-verified-<versión>` que production exige la escribe QA (`./run.sh e2e staging`, solo si la suite pasa), no el despliegue.**
 
+## Actualización 2026-12-03: entrega podada
+
+Se eliminó lo que no aportaba a un proyecto local de una persona. Dos entornos locales se mantienen: staging
+(testing) y production (entregable).
+
+- **Sin marcas ni promoción por árbol:** `./run.sh staging` y `./run.sh production` construyen el código commiteado
+  (`git archive HEAD`), despliegan con `compose up --wait` y ejecutan el *smoke test*. No existen las etiquetas
+  `staging-verified-*`; `./run.sh e2e [dev|staging]` ejecuta la suite QA sin marcar nada.
+- **Sin *rollback* automático:** si el despliegue falla, se corrige y se vuelve a desplegar; los datos nunca se
+  revertían.
+- **Sin compuerta de simulación de fallos ni pruebas de scripts de despliegue:** production exporta
+  `FAULT_INJECTION_ENABLED=false` (gana sobre `.env`).
+- **Sin `check-workflow-runners.sh`:** `zizmor` y `actionlint` cubren los workflows.
+- Las imágenes llevan la etiqueta del árbol de git y `:<PLATFORM_VERSION>` (ver CHANGELOG.md).
+- El job `deployment-test` del CI queda en: staging, *smoke test*, QA e2e y limpieza.
+- La red `data` es `internal`.
+
+Donde esta página describe marcas, `staging-verified`, *rollback* o la negativa a promover, ha quedado superada por
+esta actualización.
+
 ## Condiciones para revisar esta decisión
 
 - Aparece un entorno compartido (nube, Kubernetes) o más de una persona necesita desplegar al mismo entorno:
