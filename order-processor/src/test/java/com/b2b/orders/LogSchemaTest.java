@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -18,6 +19,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
  * application.yml is easy to break silently: this test fails if it does.
  */
 @SpringBootTest
+@ActiveProfiles("web-only")
 @ExtendWith(OutputCaptureExtension.class)
 class LogSchemaTest {
 

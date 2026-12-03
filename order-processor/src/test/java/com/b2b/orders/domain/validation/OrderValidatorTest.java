@@ -242,4 +242,26 @@ class OrderValidatorTest {
             assertThat(e.getMessage()).doesNotContain("XX");
         });
     }
+
+    @Test
+    void should_carry_occurredAt_when_present_and_valid() {
+        OrderDraft v = valid();
+        OrderDraft draft = new OrderDraft(v.eventId(), v.eventVersion(), v.orderId(), v.market(), v.currency(),
+                v.clientId(), v.channel(), v.items(), "2026-09-18T15:42:10Z");
+
+        assertThat(new OrderValidator().validate(draft).occurredAt())
+                .contains(java.time.Instant.parse("2026-09-18T15:42:10Z"));
+        assertThat(new OrderValidator().validate(valid()).occurredAt()).isEmpty();
+    }
+
+    @Test
+    void should_reject_an_occurredAt_that_is_not_an_iso_instant() {
+        OrderDraft v = valid();
+        OrderDraft draft = new OrderDraft(v.eventId(), v.eventVersion(), v.orderId(), v.market(), v.currency(),
+                v.clientId(), v.channel(), v.items(), "yesterday");
+
+        assertThatThrownBy(() -> new OrderValidator().validate(draft))
+                .isInstanceOfSatisfying(InvalidOrderException.class, e -> assertThat(e.errors())
+                        .containsExactly(new ValidationError(ValidationErrorCode.INVALID_TIMESTAMP, "occurredAt")));
+    }
 }

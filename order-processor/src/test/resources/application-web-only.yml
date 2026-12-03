@@ -1,0 +1,6 @@
+# Tests that exercise the web layer only: no Kafka consumption and no MongoDB round trip at start-up.
+order-processor:
+  kafka:
+    listener-auto-startup: false
+  mongodb:
+    ensure-indexes: false

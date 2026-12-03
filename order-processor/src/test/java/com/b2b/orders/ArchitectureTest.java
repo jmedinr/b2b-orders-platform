@@ -5,6 +5,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -18,6 +19,8 @@ class ArchitectureTest {
     private static final String DOMAIN = "com.b2b.orders.domain..";
     private static final String APPLICATION = "com.b2b.orders.application..";
     private static final String INFRASTRUCTURE = "com.b2b.orders.infrastructure..";
+    private static final String CONFIG = "com.b2b.orders.infrastructure.config..";
+    private static final String OBSERVABILITY = "com.b2b.orders.infrastructure.observability..";
     private static final String[] JDK_ALLOWLIST = {
         "java.lang..", "java.util..", "java.util.function..", "java.util.regex..", "java.math..", "java.time.."
     };
@@ -62,6 +65,15 @@ class ArchitectureTest {
     static final ArchRule core_never_reads_the_wall_clock_or_random_ids =
             noClasses().that().resideInAnyPackage(DOMAIN, APPLICATION).should()
                     .callMethodWhere(AMBIENT_TIME_OR_RANDOMNESS);
+
+    @ArchTest
+    static final ArchRule adapters_do_not_depend_on_each_other_nor_on_config =
+            slices().matching("com.b2b.orders.infrastructure.(*)..")
+                    .namingSlices("adapter $1")
+                    .should().notDependOnEachOther()
+                    .ignoreDependency(JavaClass.Predicates.resideInAnyPackage(CONFIG), DescribedPredicate.alwaysTrue())
+                    .ignoreDependency(DescribedPredicate.alwaysTrue(), JavaClass.Predicates.resideInAnyPackage(OBSERVABILITY))
+                    .because("each adapter implements one port; only the config package wires them together and observability holds the shared MDC keys");
 
     @ArchTest
     static final ArchRule layers_are_free_of_cycles =
