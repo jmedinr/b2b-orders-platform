@@ -9,16 +9,15 @@ import com.b2b.orders.application.port.out.ExternalDefinitiveException;
 import com.b2b.orders.application.port.out.ExternalTarget;
 import com.b2b.orders.application.port.out.ExternalTransientException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -26,11 +25,16 @@ import java.util.concurrent.TimeoutException;
 import com.b2b.orders.infrastructure.observability.EventLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
 
 /**
  * One logical call with its retries: up to {@code maxAttempts} attempts, exponential backoff with jitter,
  * {@code Retry-After} honoured up to a cap, all inside the shared order deadline. Retries live only here
- * (architecture proposal section 5): Kafka re-delivery is reserved for infrastructure failures.
+ * (architecture proposal section 5): Kafka re-delivery is reserved for infrastructure failures. The transport is a
+ * Spring {@code RestClient} over the JDK {@code HttpClient} (guide section 4): virtual threads, no redirects.
  */
 final class ApiCaller implements AutoCloseable {
 
@@ -40,6 +44,7 @@ final class ApiCaller implements AutoCloseable {
     private final ExternalApiProperties settings;
     private final ExecutorService clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final HttpClient http;
+    private final RestClient rest;
 
     ApiCaller(ExternalApiProperties settings) {
         this.settings = settings;
@@ -49,6 +54,9 @@ final class ApiCaller implements AutoCloseable {
                 .version(HttpClient.Version.HTTP_1_1)
                 .executor(clientExecutor)
                 .build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http, clientExecutor);
+        factory.setReadTimeout(settings.readTimeout());
+        this.rest = RestClient.builder().requestFactory(factory).defaultHeader("Accept", MEDIA_JSON).build();
     }
 
     /** Correlation headers of one order; the values come from the validated event, never from the wire. */
@@ -80,7 +88,7 @@ final class ApiCaller implements AutoCloseable {
             if (remaining.isZero()) {
                 throw budgetExhausted(target);
             }
-            ApiResponse response = send(target, request(uri, trace, min(settings.readTimeout(), remaining)), deadline);
+            ApiResponse response = send(target, uri, trace, deadline);
             return mapper.map(response);
         } catch (TransportFailure failure) {
             return new Outcome.Retry<>(failure.getMessage(), Optional.empty());
@@ -89,29 +97,20 @@ final class ApiCaller implements AutoCloseable {
         }
     }
 
-    private HttpRequest request(URI uri, Trace trace, Duration timeout) {
-        return HttpRequest.newBuilder(uri)
-                .GET()
-                .timeout(timeout)
-                .header("Accept", MEDIA_JSON)
-                .header(HEADER_CORRELATION_ID, trace.correlationId())
-                .header(HEADER_ORDER_ID, trace.orderId())
-                .build();
-    }
-
     /** The whole exchange, body included, is bounded: a server that stalls after the headers is cut as well. */
-    private ApiResponse send(ExternalTarget target, HttpRequest request, Deadline deadline) throws TransportFailure {
-        CompletableFuture<HttpResponse<byte[]>> pending = http.sendAsync(
-                request, info -> new BoundedBodySubscriber(settings.maxResponseBytes()));
-        Duration limit = min(request.timeout().orElseThrow().plus(settings.connectTimeout()), deadline.remaining());
+    private ApiResponse send(ExternalTarget target, URI uri, Trace trace, Deadline deadline) throws TransportFailure {
+        Future<ApiResponse> pending = clientExecutor.submit(() -> exchange(uri, trace));
+        Duration limit = min(settings.readTimeout().plus(settings.connectTimeout()), deadline.remaining());
         try {
-            HttpResponse<byte[]> response = pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
-            return new ApiResponse(response.statusCode(), response.headers(), response.body());
+            return pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             pending.cancel(true);
             throw new TransportFailure("timeout");
         } catch (ExecutionException e) {
-            throw classify(target, e.getCause());
+            if (isRetryable(e.getCause())) {
+                throw new TransportFailure(NestedExceptionUtils.getMostSpecificCause(e.getCause()).getClass().getSimpleName());
+            }
+            throw definitive(target, e.getCause());
         } catch (InterruptedException e) {
             pending.cancel(true);
             Thread.currentThread().interrupt();
@@ -119,14 +118,31 @@ final class ApiCaller implements AutoCloseable {
         }
     }
 
-    private TransportFailure classify(ExternalTarget target, Throwable cause) {
-        if (cause instanceof ResponseTooLargeException) {
-            throw new ExternalDefinitiveException(target, cause.getMessage(), cause);
+    private ApiResponse exchange(URI uri, Trace trace) {
+        return rest.get().uri(uri)
+                .header(HEADER_CORRELATION_ID, trace.correlationId())
+                .header(HEADER_ORDER_ID, trace.orderId())
+                .exchange((request, response) -> new ApiResponse(response.getStatusCode().value(),
+                        response.getHeaders(), readBounded(response.getBody())), true);
+    }
+
+    /** Reads one byte more than the limit so an oversized answer is detected without ever buffering all of it. */
+    private byte[] readBounded(InputStream body) throws IOException {
+        byte[] bytes = body.readNBytes(settings.maxResponseBytes() + 1);
+        if (bytes.length > settings.maxResponseBytes()) {
+            throw new ResponseTooLargeException(settings.maxResponseBytes());
         }
-        if (cause instanceof IOException) {
-            return new TransportFailure(cause.getClass().getSimpleName());
-        }
-        throw new ExternalDefinitiveException(target, "unexpected transport error", cause);
+        return bytes;
+    }
+
+    /** Network-level failures may heal on the next attempt; anything else (oversized body, bug) never will. */
+    private static boolean isRetryable(Throwable cause) {
+        return cause instanceof ResourceAccessException || cause instanceof IOException;
+    }
+
+    private static ExternalDefinitiveException definitive(ExternalTarget target, Throwable cause) {
+        String message = cause instanceof ResponseTooLargeException ? cause.getMessage() : "unexpected transport error";
+        return new ExternalDefinitiveException(target, message, cause);
     }
 
     private void acquire(ExternalTarget target, Semaphore permits, Deadline deadline) {
