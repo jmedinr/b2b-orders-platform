@@ -55,7 +55,7 @@ cd b2b-orders-platform
 | `run.sh` | Punto de entrada único: levantar, probar, desplegar a staging/production y detener ([ADR-005](docs/adr/005-simplified-local-delivery.md)) |
 | `scripts/smoke-test.sh` | Verificación no funcional de un despliegue: salud, aislamiento de red, tópicos y MongoDB |
 | `scripts/deploy.sh` | Despliegue de imágenes ya construidas a staging o production, con *smoke test* y, en production, la simulación de fallos forzada a apagada (lo invoca `run.sh`) |
-| `e2e/` | Suite QA *end-to-end* (TypeScript, Jest), separada del despliegue: se ejecuta con `./run.sh e2e` ([QA end-to-end](#qa-end-to-end)) |
+| `e2e/` | Suite QA de regresión *end-to-end* (TypeScript, Playwright Test), separada del despliegue: se ejecuta con `./run.sh e2e` ([QA end-to-end](#qa-end-to-end)) |
 | `scripts/check-container-policy.sh` | Política de endurecimiento de contenedores (RS-09), ejecutada en CI |
 | `docker-compose.yml` | Definición del despliegue (la que usan staging y production) |
 | `docker-compose.override.yml` | Solo para desarrollo: publica Kafka y MongoDB en el host |
@@ -83,7 +83,8 @@ puertos publicados solo en `127.0.0.1`.
 ./run.sh up                 # construye, levanta y ejecuta el smoke test
 ./run.sh status             # entornos en marcha
 ./run.sh smoke              # vuelve a verificar (dev por defecto; también staging o production)
-./run.sh e2e                # suite QA end-to-end contra dev (también staging; nunca production)
+./run.sh e2e                # suite QA de regresión (Playwright) contra dev (también staging; nunca production)
+./run.sh load staging       # prueba de carga pequeña (docs/load-test.md); nunca production
 docker compose logs -f <servicio>
 ./run.sh down               # detiene (conserva datos)
 ./run.sh down -v            # detiene y borra los volúmenes de Kafka y MongoDB
@@ -376,26 +377,35 @@ de un despliegue: el comportamiento de las APIs lo cubre la suite QA.
 
 ### QA end-to-end
 
-El despliegue despliega; las pruebas funcionales de punta a punta son una suite aparte (`e2e/`: TypeScript estricto,
-Jest y `fetch` con *timeouts*), que se ejecuta contra un entorno ya levantado y nunca desde `deploy.sh`:
+El despliegue despliega; las pruebas funcionales de punta a punta son una suite de regresión aparte (`e2e/`: TypeScript estricto y
+[Playwright Test](https://playwright.dev/docs/api-testing), solo API: sin navegador), que se ejecuta contra un entorno ya levantado y nunca desde
+`deploy.sh`:
 
 ```sh
 ./run.sh up            # o ./run.sh staging
 ./run.sh e2e           # contra dev (por defecto); ./run.sh e2e staging contra staging
+./run.sh load staging  # prueba de carga pequeña, opcional (docs/load-test.md)
 ```
 
 - `qa-e2e` no es un entorno: es un contenedor ejecutor de pruebas (servicio de Compose bajo `profiles: ["qa"]`; un `docker compose up` normal nunca lo
-  arranca) que corre contra dev o staging, en la red `apps` de ese entorno y con el mismo endurecimiento que el resto de contenedores. **No admite
-  production**: QA no se ejecuta ahí.
-- Cubre `products-api` (`e2e/src/products-api`) y `clients-api` (`e2e/src/clients-api`): `GET /products/{id}` y `GET /clients/{id}` (cuerpo según contrato), `PRODUCT_NOT_FOUND`,
-  `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `CLIENT_NOT_FOUND`, `INVALID_PARAMETER`, `REQUEST_REJECTED` (ruta inexistente), cabeceras de seguridad y la simulación de fallos. Los
-  cuerpos se validan con `ajv` contra `contracts/openapi` (la imagen incluye una copia del contrato al construirse).
+  arranca) que corre contra dev o staging, con el mismo endurecimiento que el resto de contenedores. **No admite production**: QA no se ejecuta ahí.
+  Está en las redes `apps` y `data` de ese entorno (excepción RS-10 solo para este ejecutor: publica en Kafka y lee el resultado); lo vigila
+  `scripts/check-container-policy.sh`.
+- `e2e/src/products-api` y `e2e/src/clients-api`: `GET /products/{id}` y `GET /clients/{id}` (cuerpo según contrato, sin campos de más),
+  `PRODUCT_NOT_FOUND`, `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `CLIENT_NOT_FOUND`, `INVALID_PARAMETER`, `REQUEST_REJECTED` (ruta inexistente), cabeceras de
+  seguridad, sin `Server`/`X-Powered-By` y simulación de fallos. No hay prueba de 429 por ráfaga: no hay un límite documentado que sea determinista.
+- `e2e/src/orders/order-flow.spec.ts`, flujo completo por Kafka: publica `orders.created.v1` (el ejemplo del contrato con `orderId` y `eventId` únicos) y
+  comprueba `APPROVED` en `orders.processed.v1` con las cifras de la guía (CLI-99821, PRD-001/PRD-008 → 1836.00 / 25.56 / 1810.44 / 289.67 / 2100.11),
+  `GET /orders/{orderId}` igual al resultado, rechazos (`CLIENT_BLOCKED`, `PRODUCT_NOT_AVAILABLE_IN_MARKET`, `PRODUCT_DISCONTINUED`), evento duplicado sin segunda
+  salida y evento inválido en `orders.processing.dlt` con las cabeceras del contrato. Los cuerpos y eventos se validan con `ajv` contra `contracts/`
+  (la imagen incluye una copia al construirse). Las esperas son sondeos con *timeout* (`RESULT_TIMEOUT_MS`, 30 s), sin pausas fijas.
 - `./run.sh e2e` lee `FAULT_INJECTION_ENABLED` de los contenedores `products-api` y `clients-api` en marcha y se lo pasa a la suite como
   `FAULT_INJECTION_EXPECTED`: con `true` espera `PRD-FAIL-503` → 503 y `CLI-FAIL-429` → 429, ambos con `Retry-After`; con `false`, 404
   `PRODUCT_NOT_FOUND` y `CLIENT_NOT_FOUND`.
-- Las URL base llegan por `PRODUCTS_API_URL` y `CLIENTS_API_URL`.
-- QA es independiente del despliegue y no marca nada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue, y el job
-  `e2e suite (typecheck, lint)` revisa tipos y *lint* de la suite.
+- Informe HTML y *traces* de los fallos en `e2e/playwright-report/` (`html/` y `results/`; `npx playwright show-report` o `show-trace` los abre).
+- Las direcciones llegan por `PRODUCTS_API_URL`, `CLIENTS_API_URL`, `ORDER_PROCESSOR_URL` y `KAFKA_BOOTSTRAP`.
+- QA es independiente del despliegue y no marca nada. En CI, el job `deployment-test` la ejecuta contra staging tras el despliegue y sube el informe como
+  artefacto solo si falla; el job `e2e suite (typecheck, lint)` revisa tipos y *lint* de la suite. La prueba de carga no corre en CI.
 
 ## Entornos y despliegue
 
@@ -485,8 +495,6 @@ Esta sección recoge hechos del desarrollo; el autor debe completarla y revisarl
   pedidos ni de clientes. En producción: puerto de gestión separado o red de monitoreo (T-31).
 - **No hay prueba automática que mate el proceso** entre persistir y publicar; la reanudación `PENDING` se prueba
   reponiendo el estado en MongoDB y re-entregando el evento (E2E fase 4).
-- **No hay suite QA que publique un pedido en Kafka y compruebe el resultado:** la suite `e2e/` (RS-10) solo ve las APIs.
-  Siguiente paso: perfil `qa` con acceso controlado a la red `data`.
 - **Métricas distintas de `orders_publication_pending` y Flutter** no se implementaron (opcionales).
 
 - **Sin credenciales en local:** Kafka y MongoDB no usan autenticación ni TLS. Los puertos del host solo escuchan

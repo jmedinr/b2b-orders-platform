@@ -5,6 +5,9 @@ import addFormats from 'ajv-formats';
 import { parse } from 'yaml';
 import {
   CLIENTS_API_SPEC_PATH,
+  ORDER_CREATED_SCHEMA_PATH,
+  ORDER_PROCESSED_SCHEMA_PATH,
+  ORDER_PROCESSOR_SPEC_PATH,
   PROBLEM_SCHEMA_PATH,
   PRODUCTS_API_SPEC_PATH,
 } from './constants';
@@ -19,10 +22,21 @@ interface OpenApiDocument {
   components: { schemas: Record<string, SchemaObject> };
 }
 
+const OPENAPI_REF_PREFIX = '#/components/schemas/';
+const DEFS_REF_PREFIX = '#/$defs/';
+
 function loadDocument(contractsDir: string, file: string): OpenApiDocument {
+  const raw = readFileSync(join(contractsDir, file), 'utf8');
+  // Local references point at components/schemas; the schemas are registered under $defs (see below).
   return parse(
-    readFileSync(join(contractsDir, file), 'utf8'),
+    raw.replaceAll(OPENAPI_REF_PREFIX, DEFS_REF_PREFIX),
   ) as OpenApiDocument;
+}
+
+function loadJson(contractsDir: string, file: string): { $id: string } {
+  return JSON.parse(readFileSync(join(contractsDir, file), 'utf8')) as {
+    $id: string;
+  };
 }
 
 /**
@@ -44,6 +58,7 @@ export function createContractValidators(contractsDir: string) {
     PROBLEM_SCHEMA_PATH,
     PRODUCTS_API_SPEC_PATH,
     CLIENTS_API_SPEC_PATH,
+    ORDER_PROCESSOR_SPEC_PATH,
   ]) {
     const document = loadDocument(contractsDir, file);
     documents.set(file, document);
@@ -53,6 +68,21 @@ export function createContractValidators(contractsDir: string) {
       $defs: document.components.schemas,
     });
   }
+
+  // Event contracts are plain JSON Schema (2020-12) with their own $id.
+  const eventValidator = (file: string, name: string): SchemaValidator => {
+    const schema = loadJson(contractsDir, file);
+    ajv.addSchema(schema);
+    const validate = ajv.getSchema(schema.$id);
+    if (!validate) throw new Error(`event schema ${name} not found in ${file}`);
+    return (data) => {
+      if (!validate(data)) {
+        throw new Error(
+          `${name} contract violation: ${ajv.errorsText(validate.errors)}`,
+        );
+      }
+    };
+  };
 
   const validatorFor = (
     file: string,
@@ -93,5 +123,14 @@ export function createContractValidators(contractsDir: string) {
     expectProduct: validatorFor(PRODUCTS_API_SPEC_PATH, 'Product', {
       closed: true,
     }),
+    expectOrder: validatorFor(ORDER_PROCESSOR_SPEC_PATH, 'Order'),
+    expectOrderCreated: eventValidator(
+      ORDER_CREATED_SCHEMA_PATH,
+      'orders.created.v1',
+    ),
+    expectOrderProcessed: eventValidator(
+      ORDER_PROCESSED_SCHEMA_PATH,
+      'orders.processed.v1',
+    ),
   };
 }

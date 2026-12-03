@@ -7,3 +7,7 @@
 !e2e/tsconfig.json
 !e2e/src/**
 !contracts/openapi/**
+!e2e/tsconfig.load.json
+!e2e/playwright.config.ts
+!contracts/events/**
+!contracts/examples/**

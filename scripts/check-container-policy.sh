@@ -40,6 +40,11 @@ check "no Docker socket mounted into the stack" \
 check "published ports bind to 127.0.0.1 only" \
   '.services | to_entries[] | select([.value.ports[]? | .host_ip // ""] | any(. != "127.0.0.1")) | .key' || status=1
 
+# RS-10: the data network (Kafka, MongoDB) is reachable only by its own services and order-processor. The single
+# explicit exception is the QA runner qa-e2e (order-flow tests publish to Kafka); it is excluded from deployments below.
+check "only kafka, kafka-init, mongodb, order-processor and the QA runner (qa-e2e) join the data network"   '.services | to_entries[] | select((.value.networks // {}) | has("data"))
+   | select(.key | IN("kafka","kafka-init","mongodb","order-processor","qa-e2e") | not) | .key' || status=1
+
 if printf '%s' "$deployment_model" | jq -e '.services | has("qa-e2e")' >/dev/null; then
   echo "FAIL  the QA suite (qa-e2e) must not be part of the deployment model: qa-e2e"
   status=1

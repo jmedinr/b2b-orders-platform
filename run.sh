@@ -6,7 +6,9 @@
 #   ./run.sh openapi            export the OpenAPI generated from the code into contracts/openapi (ADR-003)
 #   ./run.sh staging            build the committed code (HEAD), deploy staging (1808x) + smoke test
 #   ./run.sh production         build the committed code (HEAD), deploy production (808x, fault injection off) + smoke test
-#   ./run.sh e2e [env]          QA end-to-end suite against a RUNNING dev (default) or staging; never production
+#   ./run.sh e2e [env]          QA end-to-end regression suite (Playwright) against a RUNNING dev (default) or staging; never
+#                               production. HTML report and traces: e2e/playwright-report/ (E2E_REPORT_DIR to change it)
+#   ./run.sh load [env]         small load test (LOAD_ORDERS=1000, LOAD_RATE=50/s) against a RUNNING dev or staging; never production
 #   ./run.sh smoke [env]        smoke test an environment: dev (default), staging or production
 #   ./run.sh status             running environments
 #   ./run.sh down [env] [-v]    stop an environment (dev by default); -v also deletes its data volumes
@@ -25,7 +27,7 @@ PLATFORM_VERSION="1.0.0"
 VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -149,17 +151,33 @@ fault_injection_of() {
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" | sed -n 's/^FAULT_INJECTION_ENABLED=//p'
 }
 
-# QA end-to-end suite (e2e/): a "qa" Compose profile that runs inside the environment's network. Deployments
-# never run it, and it refuses production.
-cmd_e2e() {
-  local env="${1:-dev}" project faults
-  [ "$env" != "production" ] || die "the QA end-to-end suite does not run against production (dev or staging)"
+# QA test runner (e2e/): a "qa" Compose profile that joins the environment's networks. Deployments never run it,
+# and it refuses production. The HTML report and traces land in a host directory (default e2e/playwright-report).
+# qa_run <env> <label> <command...>: command is the container command (empty: the image default, the e2e suite).
+qa_run() {
+  local env="$1" label="$2" project faults report; shift 2
+  [ "$env" != "production" ] || die "the QA suite does not run against production (dev or staging)"
   project="$(project_of "$env")"
   faults="$(fault_injection_of "$project" "$env")"
-  echo "== QA end-to-end against ${project} (fault injection: ${faults:-false})"
+  report="${E2E_REPORT_DIR:-$(host_dir .)/e2e/playwright-report}"
+  mkdir -p "$report"
+  chmod 0777 "$report"   # the container user (node, uid 1000) is not the host user
+  echo "== ${label} against ${project} (fault injection: ${faults:-false})"
+  export E2E_REPORT_DIR="$report"
   docker compose -p "$project" -f docker-compose.yml --profile qa build qa-e2e
   # --no-deps: the target stack is never touched by a test run
-  FAULT_INJECTION_EXPECTED="${faults:-false}"     docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps qa-e2e
+  FAULT_INJECTION_EXPECTED="${faults:-false}"     docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps qa-e2e "$@"
+}
+
+cmd_e2e() {
+  qa_run "${1:-dev}" "QA end-to-end"
+}
+
+# Load figures are meaningless with fault injection on, so it must be off in the target.
+cmd_load() {
+  local env="${1:-dev}"
+  [ "$env" = "production" ] || [ "$(fault_injection_of "$(project_of "$env")" "$env")" != "true" ]     || die "fault injection is enabled in '${env}': restart it with FAULT_INJECTION_ENABLED=false for a load test"
+  qa_run "$env" "Load test" node dist/load/load-test.js
 }
 
 case "${1:-help}" in
@@ -170,6 +188,7 @@ case "${1:-help}" in
   production) build_and_deploy production ;;
   smoke) shift; cmd_smoke "${1:-dev}" ;;
   e2e) shift; cmd_e2e "${1:-dev}" ;;
+  load) shift; cmd_load "${1:-dev}" ;;
   status) docker compose ls --filter name=b2b-orders ;;
   down) shift; cmd_down "$@" ;;
   help|-h|--help) usage ;;
