@@ -77,8 +77,12 @@ public class OrderValidator {
             errors.add(new ValidationError(ValidationErrorCode.REQUIRED_FIELD_MISSING, "currency"));
             return Optional.empty();
         }
-        Optional<Currency> currency = market.map(Market::currency).filter(expected -> expected.name().equals(value));
-        if (currency.isEmpty() && market.isPresent()) {
+        Optional<Currency> currency = Currency.fromCode(value);
+        if (currency.isEmpty()) {
+            errors.add(new ValidationError(ValidationErrorCode.UNSUPPORTED_CURRENCY, "currency"));
+            return Optional.empty();
+        }
+        if (market.isPresent() && market.get().currency() != currency.get()) {
             errors.add(new ValidationError(ValidationErrorCode.CURRENCY_MARKET_MISMATCH, "currency"));
         }
         return currency;

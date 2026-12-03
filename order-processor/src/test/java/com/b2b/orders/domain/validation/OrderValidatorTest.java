@@ -191,11 +191,22 @@ class OrderValidatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"COP", "USD", "mxn"})
+    @ValueSource(strings = {"COP", "PEN"})
     void should_reject_when_the_currency_does_not_match_the_market(String currency) {
         OrderDraft v = valid();
         assertSingleError(copy(v, v.eventId(), 1L, v.orderId(), "MX", currency, v.clientId(), "C1"),
                 ValidationErrorCode.CURRENCY_MARKET_MISMATCH, "currency");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"USD", "mxn", ""})
+    void should_reject_an_unknown_currency_even_when_the_market_is_invalid(String currency) {
+        OrderDraft v = valid();
+        assertSingleError(copy(v, v.eventId(), 1L, v.orderId(), "MX", currency, v.clientId(), "C1"),
+                ValidationErrorCode.UNSUPPORTED_CURRENCY, "currency");
+        assertThatThrownBy(() -> validator.validate(copy(v, v.eventId(), 1L, v.orderId(), "XX", currency, v.clientId(), "C1")))
+                .isInstanceOfSatisfying(InvalidOrderException.class, e -> assertThat(e.errors())
+                        .contains(new ValidationError(ValidationErrorCode.UNSUPPORTED_CURRENCY, "currency")));
     }
 
     @ParameterizedTest

@@ -14,6 +14,9 @@ public class TaxPolicy {
     private static final Map<Market, Map<TaxCategory, BigDecimal>> RATES = rates();
 
     public BigDecimal rate(Market market, TaxCategory category, TaxRegime regime) {
+        if (market == null || category == null || regime == null) {
+            throw new IllegalArgumentException("market, tax category and tax regime are required");
+        }
         if (regime == TaxRegime.EXEMPT) {
             return NO_TAX;
         }

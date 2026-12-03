@@ -1,6 +1,7 @@
 package com.b2b.orders.domain.pricing;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.b2b.orders.domain.model.Client;
 import com.b2b.orders.domain.model.ClientStatus;
@@ -51,6 +52,14 @@ class PricingTest {
     })
     void should_apply_the_rate_of_the_market_and_tax_category(Market market, TaxCategory category, String rate) {
         assertThat(taxPolicy.rate(market, category, TaxRegime.GENERAL)).isEqualByComparingTo(rate);
+    }
+
+    @Test
+    void should_fail_with_an_explicit_error_instead_of_a_null_pointer_when_the_tax_category_is_absent() {
+        assertThatThrownBy(() -> taxPolicy.rate(Market.MX, null, TaxRegime.GENERAL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Product("P", "SKU", ProductStatus.ACTIVE, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("taxCategory");
     }
 
     @Test
