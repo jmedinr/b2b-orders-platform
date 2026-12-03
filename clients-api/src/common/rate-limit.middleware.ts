@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { HEALTH_PATH, RATE_LIMIT_RETRY_AFTER_SECONDS } from './http';
-import { RateLimitedError } from './problem';
+import { RateLimitedError } from './errors';
 import { toProblemDraft } from './problem-mapper';
 import { sendProblem } from './problem-response';
 

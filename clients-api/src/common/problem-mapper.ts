@@ -11,11 +11,10 @@ import {
   DETAIL_RATE_LIMITED,
   DETAIL_REJECTED,
   DETAIL_UNAVAILABLE,
-  InvalidParameterError,
   ProblemCode,
-  ProblemDraft,
-  RateLimitedError,
 } from './problem';
+import { InvalidParameterError, RateLimitedError } from './errors';
+import type { ProblemDraft } from './types';
 
 /** Maps any failure to the shared error standard. Server-side causes are never echoed. */
 export function toProblemDraft(exception: unknown): ProblemDraft {

@@ -1,20 +1,11 @@
-export const SERVICE_NAME = 'clients-api';
-
-const DEFAULT_PORT = 8082;
-const MAX_PORT = 65535;
-const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
-const MS_PER_SECOND = 1000;
-const DEFAULT_RATE_LIMIT_PER_SECOND = 200;
-
-export interface AppConfig {
-  readonly port: number;
-  /** Maximum time to drain connections on shutdown before the process is forced to exit. */
-  readonly shutdownTimeoutMs: number;
-  /** Special client ids simulate failures (RF-27). Off by default; never enabled in production. */
-  readonly faultInjectionEnabled: boolean;
-  /** Global request rate limit of the instance (burst included). */
-  readonly rateLimitPerSecond: number;
-}
+import {
+  DEFAULT_PORT,
+  DEFAULT_RATE_LIMIT_PER_SECOND,
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
+  MAX_PORT,
+  MS_PER_SECOND,
+} from './common/constants';
+import type { AppConfig } from './common/types';
 
 /** Reads and validates configuration from the environment. Fails fast on invalid values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {

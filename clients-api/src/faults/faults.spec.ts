@@ -1,4 +1,4 @@
-import { InvalidParameterError, RateLimitedError } from '../common/problem';
+import { InvalidParameterError, RateLimitedError } from '../common/errors';
 import { faultFor } from './faults';
 
 describe('faultFor', () => {

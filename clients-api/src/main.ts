@@ -5,13 +5,17 @@ import { AppModule } from './app.module';
 import { APP_OPTIONS } from './common/app-options';
 import { configureApp } from './common/configure-app';
 import { warnIfFaultInjectionEnabled } from './faults/fault-injection-warning';
-import { AppConfig, loadConfig, SERVICE_NAME } from './config';
+import {
+  BOOTSTRAP_CONTEXT,
+  HEADERS_TIMEOUT_MS,
+  KEEP_ALIVE_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
+  SERVICE_NAME,
+  SHUTDOWN_CONTEXT,
+} from './common/constants';
+import type { AppConfig } from './common/types';
+import { loadConfig } from './config';
 import { ServiceJsonLogger } from './logging/service-json-logger';
-
-/** Node defaults (60s headers, 300s request) are too lax for an internal API that answers in milliseconds. */
-const HEADERS_TIMEOUT_MS = 5_000;
-const REQUEST_TIMEOUT_MS = 10_000;
-const KEEP_ALIVE_TIMEOUT_MS = 5_000;
 
 async function bootstrap(): Promise<void> {
   const config = loadConfig();
@@ -30,7 +34,7 @@ async function bootstrap(): Promise<void> {
 
   await app.listen(config.port);
   applyServerTimeouts(app.getHttpServer());
-  logger.log(`server started on port ${config.port}`, 'Bootstrap');
+  logger.log(`server started on port ${config.port}`, BOOTSTRAP_CONTEXT);
 }
 
 function applyServerTimeouts(server: Server): void {
@@ -47,10 +51,14 @@ function forceExitAfterShutdownTimeout(
   const arm = (signal: NodeJS.Signals): void => {
     logger.log(
       `${signal} received, draining connections (timeout ${config.shutdownTimeoutMs} ms)`,
-      'Shutdown',
+      SHUTDOWN_CONTEXT,
     );
     setTimeout(() => {
-      logger.error('shutdown timeout exceeded, forcing exit', '', 'Shutdown');
+      logger.error(
+        'shutdown timeout exceeded, forcing exit',
+        '',
+        SHUTDOWN_CONTEXT,
+      );
       process.exit(1);
     }, config.shutdownTimeoutMs).unref();
   };

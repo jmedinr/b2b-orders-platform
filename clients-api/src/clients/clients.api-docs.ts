@@ -7,18 +7,8 @@ import {
   ApiTraceabilityHeaders,
   CORRELATION_ID_RESPONSE_HEADERS,
 } from '../common/problem-api-docs';
+import { CLIENT_EXAMPLE } from './clients.constants';
 import { ClientResponseDto } from './dto/client-response.dto';
-
-// A literal on purpose: the example is documentation, and deriving it from the seed would make the controller
-// depend (transitively) on the data it must not know about (RNF-08).
-const CLIENT_EXAMPLE = {
-  clientId: 'CLI-99821',
-  name: 'Distribuidora Central',
-  status: 'ACTIVE',
-  segment: 'WHOLESALE',
-  taxRegime: 'GENERAL',
-  market: 'MX',
-};
 
 /** OpenAPI of GET /clients/{clientId}: the agreed contract (contracts/openapi/clients-api.yaml). */
 export function ApiGetClient(): MethodDecorator {

@@ -1,8 +1,10 @@
 import { LoggerService } from '@nestjs/common';
-import { AppConfig } from '../config';
-import { FAULT_INVALID_PARAMETER_ID, FAULT_RATE_LIMITED_ID } from './faults';
-
-const BOOTSTRAP_CONTEXT = 'Bootstrap';
+import { BOOTSTRAP_CONTEXT } from '../common/constants';
+import type { AppConfig } from '../common/types';
+import {
+  FAULT_INVALID_PARAMETER_ID,
+  FAULT_RATE_LIMITED_ID,
+} from './faults.constants';
 
 /** The fault ids make the API fail on purpose: it must be impossible to enable them unnoticed. */
 export function warnIfFaultInjectionEnabled(

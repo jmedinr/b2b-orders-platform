@@ -3,7 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { applyHttpHardening } from './http-hardening';
 import { accessLogMiddleware } from './access-log.middleware';
 import { correlationMiddleware } from './correlation.middleware';
-import { InvalidParameterError } from './problem';
+import { InvalidParameterError } from './errors';
 import { ProblemExceptionFilter } from './problem-exception.filter';
 import { createRateLimitMiddleware } from './rate-limit.middleware';
 

@@ -28,6 +28,12 @@ describe('loadConfig', () => {
     },
   );
 
+  it('reads RATE_LIMIT_PER_SECOND from the environment', () => {
+    expect(loadConfig({ RATE_LIMIT_PER_SECOND: '50' }).rateLimitPerSecond).toBe(
+      50,
+    );
+  });
+
   it.each(['0', '-1', 'fast', '1.5'])(
     'rejects invalid RATE_LIMIT_PER_SECOND "%s"',
     (value) => {
