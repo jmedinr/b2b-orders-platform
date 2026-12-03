@@ -33,7 +33,7 @@ func NewRouter(logger *slog.Logger, products ProductGetter, opts ...Option) http
 	mux := http.NewServeMux()
 	buildAPI(mux, products, logger)
 
-	var handler http.Handler = mux
+	var handler http.Handler = withProblemRouting(mux)
 	if options.faultInjection {
 		handler = withFaults(logger, slowFaultDelay, handler)
 	}

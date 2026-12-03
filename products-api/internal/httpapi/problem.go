@@ -143,3 +143,44 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p *Problem) {
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p) // the status is already sent; nothing useful to do on a write error
 }
+
+// withProblemRouting answers the ServeMux's own "no route" (404) and "wrong method" (405, Allow kept) with the
+// shared problem standard instead of its plain-text bodies. Only requests no pattern matched are intercepted.
+func withProblemRouting(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Handler does not fill in path values, so only the lookup is used here and the mux serves the request.
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(&unmatchedRouteWriter{ResponseWriter: w, request: r}, r)
+	})
+}
+
+// unmatchedRouteWriter swaps the mux's plain-text 404/405 for a problem; any other status passes through.
+type unmatchedRouteWriter struct {
+	http.ResponseWriter
+	request *http.Request
+	problem bool
+}
+
+func (u *unmatchedRouteWriter) WriteHeader(status int) {
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		u.ResponseWriter.WriteHeader(status)
+		return
+	}
+	u.problem = true
+	h := u.ResponseWriter.Header()
+	h.Del("Content-Length")
+	p := newProblem(CodeRequestRejected, detailRejected)
+	p.Status = status
+	p.Title = http.StatusText(status)
+	writeProblem(u.ResponseWriter, u.request, p)
+}
+
+func (u *unmatchedRouteWriter) Write(b []byte) (int, error) {
+	if u.problem {
+		return len(b), nil
+	}
+	return u.ResponseWriter.Write(b)
+}

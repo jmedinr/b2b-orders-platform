@@ -175,8 +175,25 @@ func TestInvalidParametersAre400(t *testing.T) {
 
 func TestWrongRouteIsNotABusinessAnswer(t *testing.T) {
 	rec := get(t, seededRouter(), "/product/PRD-001?market=MX")
-	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRODUCT_NOT_FOUND") {
-		t.Fatalf("a wrong route must be a plain 404 without a business code, got %d %s", rec.Code, rec.Body.String())
+	body := assertProblem(t, rec, http.StatusNotFound, CodeRequestRejected)
+	if strings.Contains(rec.Body.String(), "PRODUCT_NOT_FOUND") || body["instance"] != "/product/PRD-001" {
+		t.Fatalf("a wrong route must be a generic rejection, not a business answer: %s", rec.Body.String())
+	}
+}
+
+func TestUnknownRouteDoesNotEchoDecodedPath(t *testing.T) {
+	rec := get(t, seededRouter(), "/nope%3Cscript%3E")
+	assertProblem(t, rec, http.StatusNotFound, CodeRequestRejected)
+	if strings.Contains(rec.Body.String(), "<script>") {
+		t.Fatalf("decoded path echoed: %s", rec.Body.String())
+	}
+}
+
+func TestWrongMethodKeepsStatus405AsProblem(t *testing.T) {
+	rec := serve(t, seededRouter(), httptest.NewRequest(http.MethodDelete, "/products/PRD-001?market=MX", nil))
+	assertProblem(t, rec, http.StatusMethodNotAllowed, CodeRequestRejected)
+	if rec.Header().Get("Allow") == "" {
+		t.Fatal("405 must keep the Allow header")
 	}
 }
 
@@ -255,7 +272,7 @@ func TestOpenAPIIsServed(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"operationId":"getProduct"`) {
 		t.Fatal("specification does not describe getProduct")
 	}
-	if docs := get(t, seededRouter(), "/docs"); docs.Code != http.StatusNotFound {
+	if docs := get(t, seededRouter(), "/docs"); docs.Code != http.StatusNotFound || docs.Header().Get("Content-Type") != problemContentType {
 		t.Fatalf("documentation UI must be disabled, got %d", docs.Code)
 	}
 }
