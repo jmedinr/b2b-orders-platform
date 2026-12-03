@@ -112,7 +112,7 @@ clients-api ──healthy──────────────────�
 |---|---|---|---|
 | `products-api` | `:28081` dev · `:18081` staging · `:8081` production (`GET /health`) | `b2b-orders/products-api` (distroless, ~15 MB) | `GET /products/{productId}?market=`, OpenAPI en `GET /openapi.json` (ver [Probar las APIs](#probar-las-apis)) |
 | `clients-api` | `:28082` dev · `:18082` staging · `:8082` production (`GET /health`) | `b2b-orders/clients-api` (node 22 alpine sin npm/yarn) | `GET /clients/{clientId}` (ver [Probar las APIs](#probar-las-apis)) |
-| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Dominio y caso de uso (Fase 2); adaptadores HTTP, MongoDB y Kafka (Fase 3, en curso: falta el cableado Spring); solo expone *healthcheck* |
+| `order-processor` | `:28080` dev · `:18080` staging · `:8080` production (`GET /health`) | `b2b-orders/order-processor` (temurin 21 JRE, ~340 MB) | Dominio y caso de uso (Fase 2); adaptadores HTTP, MongoDB y Kafka cableados (Fase 3); consume `orders.created.v1`, publica `orders.processed.v1` y `orders.processing.dlt`; `GET /health` es *liveness* |
 
 `GET /health` significa *liveness* en los tres: "el proceso funciona", sin comprobar dependencias. La
 *readiness* (dependencias disponibles) se expondrá aparte cuando un servicio las use.
@@ -230,6 +230,22 @@ Variables de cada servicio (se fijan en `docker-compose.yml`; un valor inválido
 | `order-processor` | `MAX_CONCURRENT_PRODUCT_CALLS` | `8` | Llamadas simultáneas a `products-api` por pedido (1–64) |
 
 Los demás límites de `order-processor` (`order-processor.kafka.*`: `max-poll-records` 3, `max-poll-interval` 5 min, timeouts del productor, *backoff* de infraestructura de 30 s; `order-processor.mongodb.*`: timeouts de 2/3/5 s) son propiedades de Spring con esos valores por defecto, validadas al arrancar; se cambian con las propiedades de Spring (por ejemplo `--order-processor.kafka.max-poll-records=…` o su variable de entorno equivalente).
+
+### Publicar un pedido de ejemplo
+
+Con el entorno levantado (`./run.sh up`; con `FAULT_INJECTION_ENABLED=true` si se quieren provocar fallos), publica el
+evento de `contracts/examples/orders.created.v1.valid.json` (clave = `orderId`, como exige el contrato):
+
+```sh
+sh scripts/publish-sample-order.sh            # dev; también acepta `staging` y un archivo de evento propio
+docker compose -p b2b-orders-dev exec kafka /opt/kafka/bin/kafka-console-consumer.sh   --bootstrap-server kafka:9092 --topic orders.processed.v1 --from-beginning --max-messages 1
+```
+
+El resultado (`APPROVED`, con las cifras del ejemplo de salida del enunciado, 2100.11 en total) aparece en
+`orders.processed.v1`; los logs de `order-processor` muestran una línea por transición (`RECEIVED`, `ENRICHED`,
+`DECIDED`, `PERSISTED`, `PUBLISHED`). Publicar el mismo archivo otra vez muestra la idempotencia (`DUPLICATE`, sin
+segundo resultado). El script rechaza `production`. Es una ayuda manual: no forma parte del despliegue ni del *smoke
+test*, que siguen sin comprobaciones funcionales.
 
 ### Probar las APIs
 

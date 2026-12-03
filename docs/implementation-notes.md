@@ -35,6 +35,7 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 | 2026-12-03 | Contrato: clave nula se acepta «con advertencia y métrica». | Se acepta con una línea `NULL_KEY` (aviso). El contador `orders_null_key_total` queda para las métricas con Micrometer (Fase 5, opcional). | La métrica pertenece a un paso opcional. |
 | 2026-12-03 | §4: `config/` con propiedades tipadas. | Cada adaptador declara sus propias propiedades (`ExternalApiProperties`, `MongoProperties`, `OrderKafkaProperties`) como `@ConfigurationProperties` de un *record* que se valida en el constructor; `infrastructure/config` solo las registra y construye los *beans*. `KafkaAutoConfiguration` se excluye. | Los adaptadores no dependen unos de otros ni de `config` (regla ArchUnit); un valor inválido detiene el arranque. |
 | 2026-12-03 | El *health* del esqueleto no necesita Kafka ni MongoDB. | Los tests de contexto web (`HealthEndpointTest`, `LogSchemaTest`, `WiringTest`) usan el perfil `web-only` (listener sin arrancar, sin crear índices). `/health` sigue siendo *liveness*. | Siguen siendo pruebas sin Docker. |
+| 2026-12-03 | §12 Fase 3: «`order-processor` en Compose + script para publicar un evento de ejemplo». | `docker-compose.yml` fija `KAFKA_BOOTSTRAP_SERVERS`, `MONGODB_URI`, `CLIENTS_API_URL` y `PRODUCTS_API_URL` (el resto, con los valores por defecto de la propuesta). `scripts/publish-sample-order.sh` publica el evento de ejemplo con el *console producer* del contenedor de Kafka (solo `dev` o `staging`). `smoke-test.sh` y `deploy.sh` **no** cambian: el despliegue no hace comprobaciones funcionales. | Regla del equipo (despliegue ≠ QA). El flujo de punta a punta en Compose queda como prueba manual documentada en el README; no se ejecutó contra `staging` ni se levantó un entorno nuevo en esta fase (solo Testcontainers efímeros). |
 
 ## 2. Nueva evidencia o restricciones encontradas
 
@@ -118,7 +119,10 @@ Registro vivo de lo que ocurrió al construir la solución frente a lo planeado 
 
 ## 4. Funcionalidades no terminadas
 
-*(se completa a medida que se implementa)*
+| Pendiente | Motivo | Siguiente paso |
+|---|---|---|
+| Suite QA (`e2e/`) que publique el evento de ejemplo y compruebe el resultado. | `qa-e2e` solo está en la red `apps` y Kafka vive en `data` (RS-10): necesitaría atravesar el aislamiento que el *smoke test* verifica. | Fase 4: un contenedor QA con acceso a `data` bajo el perfil `qa`, o `GET /orders/{orderId}` (Fase 5) para verificar sin tocar Kafka. |
+| Fase 4: E2E de duplicado, conflicto, obsoleto, fallos (transitorio, definitivo, reanudación `PENDING`), gauge de `PENDING`, logs con MDC probados, CI. | Los adaptadores ya los implementan y tienen pruebas de integración propias (ver `requirements-and-threat-model.md`); falta el E2E completo. | Fase 4 del plan (§12). |
 
 ## 5. Riesgos residuales
 
