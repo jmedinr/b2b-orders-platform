@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { MS_PER_SECOND } from './constants';
 import { HEALTH_PATH, RATE_LIMIT_RETRY_AFTER_SECONDS } from './http';
 import { RateLimitedError } from './errors';
 import { toProblemDraft } from './problem-mapper';
@@ -18,7 +19,7 @@ export function createRateLimitMiddleware(
     const current = now();
     tokens = Math.min(
       perSecond,
-      tokens + ((current - last) / 1000) * perSecond,
+      tokens + ((current - last) / MS_PER_SECOND) * perSecond,
     );
     last = current;
     if (tokens < 1) {

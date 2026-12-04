@@ -14,9 +14,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrderController {
 
     private final GetOrderUseCase useCase;
-    private final ApiExceptionHandler problems;
+    private final ProblemResponses problems;
 
-    public OrderController(GetOrderUseCase useCase, ApiExceptionHandler problems) {
+    public OrderController(GetOrderUseCase useCase, ProblemResponses problems) {
         this.useCase = useCase;
         this.problems = problems;
     }

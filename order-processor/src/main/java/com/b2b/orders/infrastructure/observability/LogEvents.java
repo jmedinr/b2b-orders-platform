@@ -12,6 +12,7 @@ public final class LogEvents {
     public static final String INVALID = "INVALID";
     public static final String HTTP_UNEXPECTED_ERROR = "HTTP_UNEXPECTED_ERROR";
     public static final String HTTP_DEPENDENCY_UNAVAILABLE = "HTTP_DEPENDENCY_UNAVAILABLE";
+    public static final String HTTP_REQUEST = "HTTP_REQUEST";
     public static final String EXTERNAL_RETRY = "EXTERNAL_RETRY";
     public static final String DLT_SENT = "DLT_SENT";
     public static final String STALE = "STALE";

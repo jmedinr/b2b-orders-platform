@@ -16,22 +16,4 @@ public interface ProductCache {
     long hits();
 
     long misses();
-
-    /** Cache disabled: every lookup goes to the products API. */
-    ProductCache PASS_THROUGH = new ProductCache() {
-        @Override
-        public ProductLookup get(String productId, Market market, Supplier<ProductLookup> loader) {
-            return loader.get();
-        }
-
-        @Override
-        public long hits() {
-            return 0;
-        }
-
-        @Override
-        public long misses() {
-            return 0;
-        }
-    };
 }

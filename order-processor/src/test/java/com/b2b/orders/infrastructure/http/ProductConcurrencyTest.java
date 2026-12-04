@@ -48,7 +48,7 @@ class ProductConcurrencyTest {
         });
         server.start();
         try (HttpEnrichmentAdapter adapter = new HttpEnrichmentAdapter(
-                settings("http://127.0.0.1:" + server.getAddress().getPort()), ProductCache.PASS_THROUGH)) {
+                settings("http://127.0.0.1:" + server.getAddress().getPort()), new PassThroughProductCache())) {
             Enrichment result = adapter.enrich(orderWithProducts(100));
 
             assertThat(result.products()).hasSize(100);

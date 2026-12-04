@@ -4,6 +4,7 @@ export const DEFAULT_ORDER_PROCESSOR_URL = 'http://order-processor:8080';
 export const DEFAULT_KAFKA_BOOTSTRAP = 'kafka:9092';
 export const DEFAULT_CONTRACTS_DIR = '/contracts';
 
+export const MS_PER_SECOND = 1_000;
 export const REQUEST_TIMEOUT_MS = 5_000;
 export const DEFAULT_RESULT_TIMEOUT_MS = 30_000;
 

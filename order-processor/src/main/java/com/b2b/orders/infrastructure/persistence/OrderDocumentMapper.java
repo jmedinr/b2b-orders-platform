@@ -210,8 +210,15 @@ final class OrderDocumentMapper {
 
     private static MessageTrace trace(Document document) {
         Document trace = document.get(TRACE, Document.class);
-        return new MessageTrace(trace.getString(CORRELATION_ID), trace.getString(TOPIC),
-                trace.getLong(PARTITION).intValue(), trace.getLong(OFFSET));
+        if (trace == null) {
+            return UNKNOWN_TRACE;
+        }
+        return new MessageTrace(trace.get(CORRELATION_ID, UNKNOWN_TEXT), trace.get(TOPIC, UNKNOWN_TEXT),
+                number(trace, PARTITION).intValue(), number(trace, OFFSET).longValue());
+    }
+
+    private static Number number(Document document, String key) {
+        return document.get(key) instanceof Number value ? value : UNKNOWN_POSITION;
     }
 
     private static Document publication(ProcessedOrder processed) {

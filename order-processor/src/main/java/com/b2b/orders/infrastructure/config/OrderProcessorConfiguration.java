@@ -20,6 +20,7 @@ import com.b2b.orders.domain.validation.OrderValidator;
 import com.b2b.orders.infrastructure.http.CaffeineProductCache;
 import com.b2b.orders.infrastructure.http.ExternalApiProperties;
 import com.b2b.orders.infrastructure.http.HttpEnrichmentAdapter;
+import com.b2b.orders.infrastructure.http.PassThroughProductCache;
 import com.b2b.orders.infrastructure.http.ProductCache;
 import com.b2b.orders.infrastructure.http.ProductCacheProperties;
 import com.b2b.orders.infrastructure.kafka.KafkaConstants;
@@ -34,6 +35,8 @@ import com.b2b.orders.infrastructure.persistence.MongoClientFactory;
 import com.b2b.orders.infrastructure.persistence.MongoOrderRepository;
 import com.b2b.orders.infrastructure.persistence.MongoProperties;
 import com.b2b.orders.infrastructure.persistence.OrderIndexes;
+import com.b2b.orders.infrastructure.web.AccessLogFilter;
+import com.b2b.orders.infrastructure.web.ProblemResponses;
 import com.b2b.orders.infrastructure.web.SecurityHeadersFilter;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
@@ -70,6 +73,11 @@ public class OrderProcessorConfiguration {
     }
 
     @Bean
+    AccessLogFilter accessLogFilter(ProblemResponses problems) {
+        return new AccessLogFilter(problems);
+    }
+
+    @Bean
     IdGeneratorPort idGenerator() {
         return () -> UUID.randomUUID().toString();
     }
@@ -102,7 +110,7 @@ public class OrderProcessorConfiguration {
     ProductCache productCache(ProductCacheProperties properties) {
         return properties.enabled()
                 ? new CaffeineProductCache(properties.ttl(), properties.maxSize(), System::nanoTime)
-                : ProductCache.PASS_THROUGH;
+                : new PassThroughProductCache();
     }
 
     @Bean

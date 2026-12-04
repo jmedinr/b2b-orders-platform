@@ -60,7 +60,7 @@ class HttpEnrichmentAdapterTest {
     @BeforeEach
     void setUp() {
         wiremock.resetAll();
-        adapter = new HttpEnrichmentAdapter(settings(wiremock.baseUrl()), ProductCache.PASS_THROUGH);
+        adapter = new HttpEnrichmentAdapter(settings(wiremock.baseUrl()), new PassThroughProductCache());
         stubClientOk();
     }
 
@@ -273,7 +273,7 @@ class HttpEnrichmentAdapterTest {
     @Test
     void should_report_a_transient_failure_when_the_connection_is_refused() {
         adapter.close();
-        adapter = new HttpEnrichmentAdapter(settings("http://127.0.0.1:1"), ProductCache.PASS_THROUGH);
+        adapter = new HttpEnrichmentAdapter(settings("http://127.0.0.1:1"), new PassThroughProductCache());
 
         assertThatThrownBy(() -> adapter.enrich(order("PRD-001"))).isInstanceOf(ExternalTransientException.class);
     }
@@ -293,7 +293,7 @@ class HttpEnrichmentAdapterTest {
         adapter.close();
         adapter = new HttpEnrichmentAdapter(new ExternalApiProperties(java.net.URI.create(wiremock.baseUrl()),
                 java.net.URI.create(wiremock.baseUrl()), Duration.ofMillis(500), Duration.ofMillis(800), 3,
-                Duration.ofMillis(20), 3, Duration.ofSeconds(2), Duration.ofMillis(500), 8, 4096), ProductCache.PASS_THROUGH);
+                Duration.ofMillis(20), 3, Duration.ofSeconds(2), Duration.ofMillis(500), 8, 4096), new PassThroughProductCache());
         wiremock.stubFor(product("PRD-001").willReturn(aResponse().withStatus(503).withHeader("Retry-After", "2")));
 
         long start = System.nanoTime();
@@ -322,7 +322,7 @@ class HttpEnrichmentAdapterTest {
         adapter.close();
         adapter = new HttpEnrichmentAdapter(new ExternalApiProperties(java.net.URI.create(wiremock.baseUrl()),
                 java.net.URI.create(wiremock.baseUrl()), Duration.ofMillis(500), Duration.ofSeconds(5), 3,
-                Duration.ofMillis(20), 3, Duration.ofSeconds(2), Duration.ofMillis(600), 8, 4096), ProductCache.PASS_THROUGH);
+                Duration.ofMillis(20), 3, Duration.ofSeconds(2), Duration.ofMillis(600), 8, 4096), new PassThroughProductCache());
         wiremock.stubFor(product("PRD-001").willReturn(json(productJson("PRD-001", "ACTIVE", "STANDARD"))
                 .withFixedDelay(4000)));
 

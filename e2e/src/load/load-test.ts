@@ -1,5 +1,6 @@
 import { loadConfig, parsePositiveInt } from '../support/config';
 import {
+  MS_PER_SECOND,
   ORDER_PROCESSOR_GROUP,
   TOPIC_ORDERS_CREATED,
   TOPIC_ORDERS_DLT,
@@ -20,10 +21,18 @@ const DEFAULT_ORDERS = 1000;
 const DEFAULT_RATE_PER_SECOND = 50;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const BATCHES_PER_SECOND = 10;
-const POLL_MS = 100;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(done: Promise<void>, timeoutMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  await Promise.race([done, timeout]);
+  clearTimeout(timer);
+}
 
 async function consumerLag(
   admin: ReturnType<ReturnType<typeof createKafka>['admin']>,
@@ -71,13 +80,17 @@ async function main(): Promise<number> {
       'LOAD_TIMEOUT_S',
       process.env.LOAD_TIMEOUT_S,
       DEFAULT_TIMEOUT_SECONDS,
-    ) * 1000;
+    ) * MS_PER_SECOND;
   const runId = uniqueId('LOAD');
 
   const sentAt = new Map<string, number>(); // eventId -> occurredAt (ms)
   const latencies: number[] = [];
   let dlt = 0;
   let lastResultAt = 0;
+  let allReceived = (): void => undefined;
+  const everythingReceived = new Promise<void>((resolve) => {
+    allReceived = resolve;
+  });
   const onMessage = (message: Received): void => {
     if (message.topic === TOPIC_ORDERS_DLT) {
       const eventId = message.headers['x-event-id'];
@@ -92,6 +105,7 @@ async function main(): Promise<number> {
         lastResultAt = message.receivedAt;
       }
     }
+    if (latencies.length + dlt >= total) allReceived();
   };
 
   const kafka = createKafka(config.kafkaBootstrap);
@@ -108,7 +122,7 @@ async function main(): Promise<number> {
     const batchSize = Math.max(1, Math.round(rate / BATCHES_PER_SECOND));
     const startedAt = Date.now();
     for (let sent = 0; sent < total; sent += batchSize) {
-      const wait = startedAt + (sent / rate) * 1000 - Date.now();
+      const wait = startedAt + (sent / rate) * MS_PER_SECOND - Date.now();
       if (wait > 0) await sleep(wait);
       const events: OrderEvent[] = [];
       for (let i = sent; i < Math.min(total, sent + batchSize); i += 1) {
@@ -127,19 +141,17 @@ async function main(): Promise<number> {
     }
     const publishedAt = Date.now();
 
-    const deadline = publishedAt + timeoutMs;
-    while (latencies.length + dlt < total && Date.now() < deadline)
-      await sleep(POLL_MS);
+    await waitFor(everythingReceived, timeoutMs);
 
     const processed = latencies.length;
     const missing = total - processed - dlt;
     const sorted = [...latencies].sort((a, b) => a - b);
     const seconds = Math.max(
-      ((lastResultAt || Date.now()) - startedAt) / 1000,
+      ((lastResultAt || Date.now()) - startedAt) / MS_PER_SECOND,
       Number.EPSILON,
     );
     console.log(
-      `Published:        ${String(total)} in ${((publishedAt - startedAt) / 1000).toFixed(1)} s`,
+      `Published:        ${String(total)} in ${((publishedAt - startedAt) / MS_PER_SECOND).toFixed(1)} s`,
     );
     console.log(
       `Processed:        ${String(processed)} (missing after timeout: ${String(missing)})`,

@@ -49,8 +49,7 @@ server:
     connection-timeout: 5s
     max-http-form-post-size: 8KB
     max-swallow-size: 64KB
-    threads:
-      max: 50
+    max-connections: 200   # virtual threads: the thread pool no longer bounds concurrency, open connections do
     accept-count: 100
   # graceful shutdown is the default since Spring Boot 3.4: in-flight requests drain on SIGTERM
 

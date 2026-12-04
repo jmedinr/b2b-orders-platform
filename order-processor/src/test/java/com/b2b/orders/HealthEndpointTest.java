@@ -64,7 +64,7 @@ class HealthEndpointTest {
 
             assertThat(headers.getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
             assertThat(headers.getFirst("Cache-Control")).isEqualTo("no-store");
-            assertThat(headers.getFirst("Content-Security-Policy")).isEqualTo("default-src 'none'");
+            assertThat(headers.getFirst("Content-Security-Policy")).isEqualTo("default-src 'none'; frame-ancestors 'none'");
             assertThat(headers.getFirst("Referrer-Policy")).isEqualTo("no-referrer");
             assertThat(headers.containsKey("Server")).isFalse();
         }

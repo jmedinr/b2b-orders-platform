@@ -1,5 +1,6 @@
 package com.b2b.orders.infrastructure.persistence;
 
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.OrderStatus;
 import java.util.List;
 
@@ -35,6 +36,11 @@ final class OrderFields {
     static final String RECEIVED_AT = "receivedAt";
     static final String PROCESSED_AT = "processedAt";
     static final String TRACE = "trace";
+    /** Results stored before the trace existed (or with part of it missing) read back with these placeholders. */
+    static final String UNKNOWN_TEXT = "unknown";
+    static final int UNKNOWN_POSITION = -1;
+    static final MessageTrace UNKNOWN_TRACE = new MessageTrace(UNKNOWN_TEXT, UNKNOWN_TEXT, UNKNOWN_POSITION,
+            UNKNOWN_POSITION);
     static final String CORRELATION_ID = "correlationId";
     static final String TOPIC = "topic";
     static final String PARTITION = "partition";
