@@ -64,6 +64,7 @@ cuentas ni archivos `.env` que configurar. Con los tres entornos a la vez, asign
 | `./run.sh production` | Igual, en production |
 | `./run.sh e2e [dev\|staging]` | Suite QA contra un entorno en marcha (dev por defecto). Nunca production |
 | `./run.sh load [dev\|staging]` | Prueba de carga (1000 pedidos a 50/s). Nunca production |
+| `./run.sh tools up\|down [dev\|staging]` | Kafka UI (solo lectura) y Prometheus locales (opcional). Nunca production |
 | `./run.sh smoke [env]` | Smoke test de un entorno en marcha (dev por defecto) |
 | `./run.sh status` | Entornos en marcha |
 | `./run.sh down [env] [-v]` | Detiene un entorno (dev por defecto); `-v` borra sus volúmenes |
@@ -475,6 +476,36 @@ instancia, no por cliente. `order-processor` trata el 429 como transitorio.
   durante 30 s) y `OrdersPublicationPendingUnknown` (gauge `NaN` o ausente durante 5 min). CI valida las reglas con
   `promtool check rules` y `promtool test rules` ([`alerts.test.yml`](infra/observability/alerts.test.yml)).
 
+### Herramientas locales de observabilidad (opcional)
+
+Para la defensa y la depuración hay dos herramientas **locales**, definidas en
+[`docker-compose.tools.yml`](docker-compose.tools.yml). Son QA de dev y staging: **nunca se despliegan a production**
+(`scripts/deploy.sh` solo carga `docker-compose.yml`, y `./run.sh tools` rechaza production). No tienen autenticación;
+la excepción de red es [RS-26](docs/requirements-and-threat-model.md) y el riesgo [T-37](docs/requirements-and-threat-model.md).
+
+| Herramienta | Qué es | dev | staging |
+|---|---|---|---|
+| Kafka UI (kafbat) | Interfaz web de Kafka (tópicos, mensajes, grupos), conectada a `kafka:9092` en **modo solo lectura** y sin configuración dinámica | http://127.0.0.1:28085 | http://127.0.0.1:18085 |
+| Prometheus | Recoge `GET /prometheus` de `order-processor` cada 15 s (retención 1 día) y carga `infra/observability/alerts.yml` | http://127.0.0.1:28090 | http://127.0.0.1:18090 |
+
+```sh
+./run.sh tools up staging     # el entorno debe estar en marcha; sin argumento, dev
+./run.sh tools down staging
+```
+
+Cada entorno usa su propio proyecto (`b2b-orders-<env>-tools`) y se une a sus redes. Los puertos solo escuchan en
+`127.0.0.1` y se cambian con `TOOLS_CONSOLE_PORT` y `TOOLS_PROMETHEUS_PORT`. Consumen unos 280 MiB en total (Kafka UI ~245 MiB,
+límite 384 MiB; Prometheus ~37 MiB, límite 256 MiB); la UI tarda ~1 min en quedar `ONLINE`. No hay Grafana, para ahorrar memoria.
+
+- **Alertas:** Prometheus en `/alerts` (reglas en `/rules`). Sin pedidos atascados aparecen en verde.
+- **PromQL de ejemplo:** `rate(orders_processed_total[5m])`, `sum by (status) (increase(orders_processed_total[1h]))`,
+  `orders_publication_pending` y `rate(order_processing_duration_seconds_sum[5m]) / rate(order_processing_duration_seconds_count[5m])`
+  (duración media). El *timer* no publica *buckets*, así que no hay percentiles.
+- **Métricas tras el primer pedido:** `orders_processed_total` y `order_processing_duration_*` no existen hasta que se
+  procesa el primer pedido; antes, esas consultas no devuelven datos.
+- **Trazas:** no hay trazas distribuidas ([Limitaciones](#limitaciones-pendientes-y-mejoras-futuras)); se sigue un pedido
+  por su `correlationId` en los logs.
+
 ### Caché
 
 - Caché en memoria (Caffeine) de las consultas a `products-api`, detrás del puerto `ProductCache`, intercambiable.
@@ -564,7 +595,7 @@ en `contracts/openapi/order-processor.yaml` y errores RFC 9457 (`INVALID_ORDER_I
 **Mejoras futuras, por orden de valor**
 
 1. Autenticación entre servicios y TLS en Kafka y MongoDB.
-2. Puerto de gestión separado para `/prometheus` y *readiness*.
+2. Puerto de gestión separado para `/prometheus` y *readiness*; Grafana y trazas distribuidas (hoy solo Prometheus local y `correlationId`).
 3. Herramienta de *replay* de la DLT, auditada, que revalide el mensaje y registre quién lo reenvía.
 4. E2E de los casos pendientes (MongoDB caído, proceso muerto, *replay*).
 5. Más particiones, más instancias de `order-processor` y una nueva prueba de carga.

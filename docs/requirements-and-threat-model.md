@@ -142,6 +142,7 @@ Basados en OWASP ASVS 5.0, OWASP API Security Top 10 (2023) y OWASP Top 10 CI/CD
 | RS-23 | Tamaños de Tomcat acotados: cabeceras 16 KiB, formularios 8 KiB, `max-swallow-size` 64 KiB, `max-connections` (en lugar de `threads.max`), cola 100 | CWE-400 · CWE-770 | ✅ |
 | RS-24 | Endpoint interno sin autenticación: `GET /orders/{orderId}` expone el resultado a cualquiera con acceso a la red `apps` | API2:2023 · CWE-306 | ⚪ aceptado en local; pendiente en producción |
 | RS-25 | Excepción RS-10 para `qa-e2e`: conecta a `data` para alcanzar Kafka y MongoDB (publicar y leer); solo perfil `qa`, solo el *test-runner*, bloqueado en production | CWE-668 | ⚪ aceptada, con controles en `check-container-policy.sh` |
+| RS-26 | Excepción RS-10 para la Kafka UI de `docker-compose.tools.yml`: conecta a `data` solo para leer Kafka; herramienta local de dev y staging, modo solo lectura (`KAFKA_CLUSTERS_0_READONLY`), puerto en 127.0.0.1, bloqueada en production | CWE-668 | ⚪ aceptada, con controles en `check-container-policy.sh` |
 
 ## 7. Modelo de amenazas (STRIDE)
 
@@ -201,6 +202,7 @@ una prueba automatizada.
 | T-32 | T | Un PR relaja la validación sin romper la compatibilidad | M | A | CODEOWNERS en `contracts/**` | Job `contracts` | 🟡 sin test de invariantes |
 | T-35 | T / D | La simulación de fallos queda activa en production | B | A | Desactivada por defecto; `deploy.sh` la fuerza a `false` | `deploy.sh`, `./run.sh e2e` | ✅ |
 | T-36 | T / E | Superficie de cadena de suministro de la suite QA | M | M | Versiones exactas, `npm ci --ignore-scripts`, perfil `qa` que `run.sh` niega en production y `deploy.sh` vacía (`COMPOSE_PROFILES=""`) y rechaza si `qa-e2e` aparece en el modelo base | `check-container-policy.sh` | ✅ |
+| T-37 | T / I / E | Interfaz web local sin autenticación (Kafka UI) con acceso a la red `data` | B | M | RS-26: modo solo lectura y configuración dinámica desactivada, solo 127.0.0.1, `run.sh` la niega en production y `deploy.sh` no carga el archivo | `check-container-policy.sh` en CI | 🟡 sin autenticación; ataques desde el navegador (p. ej. DNS *rebinding*) quedan limitados a lectura |
 
 ### 7.4 Riesgos aceptados
 
