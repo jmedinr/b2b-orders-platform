@@ -9,14 +9,14 @@ parciales se resuelven de forma explícita, y un resultado nunca se publica sin 
 flowchart LR
     P[Productor de pedidos] -->|orders.created.v1| K[(Kafka)]
     K --> OP[order-processor<br/>Java 21 · Spring Boot 3.5]
-    OP -->|GET /clients/{id}| CA[clients-api<br/>NestJS 11]
-    OP -->|GET /products/{id}?market=| PA[products-api<br/>Go · Huma v2]
+    OP -->|"GET /clients/{id}"| CA[clients-api<br/>NestJS 11]
+    OP -->|"GET /products/{id}?market="| PA[products-api<br/>Go · Huma v2]
     OP <-->|pedidos y resultados| M[(MongoDB<br/>replica set rs0)]
     OP -->|orders.processed.v1| K
     OP -->|orders.processing.dlt| K
     K -->|orders.processed.v1| D[Consumidores aguas abajo]
     K -->|orders.processing.dlt| O[Operador]
-    O -->|GET /orders/{orderId}| OP
+    O -->|"GET /orders/{orderId}"| OP
 ```
 
 **Documentación:** [propuesta de arquitectura](docs/architecture-proposal.md) · [ADRs](docs/adr) ·
@@ -469,14 +469,21 @@ instancia, no por cliente. `order-processor` trata el 429 como transitorio.
 
 ## Uso de herramientas de IA
 
-Esta sección recoge hechos del desarrollo; el autor debe completarla y revisarla (PDF §16).
+Esta sección recoge hechos del desarrollo (PDF §16).
 
-- **Herramienta:** Claude Code orquestó subagentes especializados (`developer`, `code-reviewer`, `security-reviewer`
-  y `debugger`); cada fase pasó una revisión de código y una de seguridad en paralelo.
-- **Decisiones del autor:** los entornos (staging es el único entorno de pruebas), la separación entre despliegue y QA,
-  la identidad de git, la regla de leer primero la guía del
-  enunciado y que `taxRegime SIMPLIFIED` se trata como `GENERAL` (PDF §7).
+- **Herramienta:** Claude Code, con subagentes especializados. Cada fase pasó una revisión de código y una de
+  seguridad en paralelo.
+- **Para qué se usó:** desarrollar la solución a partir del análisis y el diseño del autor: implementación, pruebas,
+  documentación y revisiones.
+- **Decisiones del autor:** el diseño de la solución por fases, y cada fase se prueba y avanza solo tras su revisión.
+  Además: staging es el único entorno de pruebas; el despliegue va separado de la suite QA; `taxRegime SIMPLIFIED` se
+  trata como `GENERAL` (PDF §7); ante una ambigüedad decide primero la guía del enunciado.
 - **Integración:** el autor aprobó e integró cada PR tras un CI en verde. Las verificaciones en staging se hicieron con
   su autorización explícita.
-- **Verificado personalmente / para qué se usó la IA en detalle:** *[TODO autor: completar]*.
-- **Sugerencia descartada:** *[TODO autor: el PDF §16 pide un ejemplo real; elegir y redactar]*.
+- **Verificado personalmente:** las reglas de elegibilidad y de precios frente a la guía, incluidas las cifras del
+  ejemplo (total 2100.11); el despliegue en staging y la suite de regresión; el diff de cada PR antes de integrarlo.
+- **Sugerencia descartada:** CI/CD con un *runner* propio en la máquina local y un registro de imágenes
+  ([ADR-004](docs/adr/004-ci-cd-local-deployment.md)). Se reemplazó por `run.sh` y CI solo en runners de GitHub
+  ([ADR-005](docs/adr/005-simplified-local-delivery.md)): el *runner* propio añadía complejidad y superficie de ataque
+  en el host sin aportar nada que la prueba necesitara. Con el mismo criterio se descartaron las reglas de negocio que la
+  guía no detalla, los patrones sin un problema concreto (circuit breaker, Bull) y la sobreingeniería en general.

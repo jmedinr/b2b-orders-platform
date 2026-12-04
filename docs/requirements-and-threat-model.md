@@ -208,6 +208,7 @@ una prueba automatizada.
 |---|---|---|
 | Sin autenticación ni TLS entre componentes en local (T-01, T-10, T-13, T-15, T-22, T-23, RS-15, RS-24) | Entorno de simulación con red segmentada | Antes de cualquier despliegue fuera de la máquina local |
 | Precio unitario del productor sin contrastar (T-02, CA-01) | El enunciado no define una fuente de precios; `products-api` no expone precios | En la defensa; si negocio exige integridad, contrato de precios por mercado |
+| El log del error 500 de `order-processor` incluye el mensaje y la traza de la excepción, que pueden repetir parte de la entrada (CWE-532 residual) | La respuesta HTTP es genérica; el log es interno y hace falta para diagnosticar. Los identificadores se validan antes de entrar en el MDC | Al enviar los logs fuera del host o si una excepción llega a incluir datos de cliente |
 | Spring Boot 3.5 sin soporte de código abierto desde el 2026-06-30 | Restricción del enunciado ([ADR-006](adr/006-spring-webmvc-cve-exception.md)) | Al migrar a Spring Boot 4 |
 
 ## 8. Entregables del enunciado (PDF §15–16)
@@ -219,7 +220,7 @@ una prueba automatizada.
 | Datos semilla y simulación de fallos | RF-24, RF-25, RF-27 | ✅ |
 | `docker-compose.yml` | Raíz del repositorio | ✅ |
 | README: requisitos, ejecución, pruebas, evento de ejemplo, verificación, variables y limitaciones | [README](../README.md) | ✅ |
-| Uso de herramientas de IA (PDF §16) | Sección del README | 🟡 el autor completa los marcadores `TODO` |
+| Uso de herramientas de IA (PDF §16) | [Sección del README](../README.md#uso-de-herramientas-de-ia) | ✅ |
 | Propuesta de arquitectura, liderazgo técnico y ADRs (≥ 2) | `docs/` | ✅ |
 | Notas de implementación | [implementation-notes.md](implementation-notes.md) | ✅ |
 | Historial de Git | Commits pequeños por cambio | ✅ |
