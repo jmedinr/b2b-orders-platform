@@ -1,0 +1,86 @@
+# Optional LOCAL QA tools for dev and staging: Kafka UI (kafbat, read-only) and Prometheus.
+# LOCAL QA TOOLING, NEVER FOR PRODUCTION: it has no authentication and reaches the internal data network. The refusal
+# to run it against production lives in run.sh (cmd_tools); deploy.sh never loads this file.
+# Run by `./run.sh tools up [dev|staging]` as its own Compose project (b2b-orders-<env>-tools), joined to the networks of
+# the RUNNING environment. scripts/deploy.sh uses docker-compose.yml only, so deployments never load this file.
+#
+#   TOOLS_ENV=staging TOOLS_CONSOLE_PORT=18085 TOOLS_PROMETHEUS_PORT=18090 docker compose -p b2b-orders-staging-tools \
+#     -f docker-compose.tools.yml up -d --wait
+#
+# - Ports bind to 127.0.0.1 only. Console and Prometheus have no authentication: they are local tools, not a service.
+# - Kafka UI: read-only mode on and dynamic configuration off (docker-compose.tools.yml is checked by check-container-policy.sh).
+# - Prometheus: 15 s scrape, 1 d retention, small RAM footprint. No Grafana on purpose (host memory).
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+networks:
+  data:   # Kafka lives here (internal network): only the console needs it
+    name: b2b-orders-${TOOLS_ENV:?set TOOLS_ENV (dev or staging)}_data
+    external: true
+  apps:   # order-processor (and its /prometheus) is reachable here
+    name: b2b-orders-${TOOLS_ENV}_apps
+    external: true
+  default:   # regular network of the tools project: needed to publish ports on the host
+
+services:
+  kafka-ui:
+    <<: *hardening
+    image: kafbat/kafka-ui:v1.5.1   # published 2026-11-20
+    networks: [data, default]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${TOOLS_ENV}
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"   # no topic, message or consumer-group writes from the UI
+      DYNAMIC_CONFIG_ENABLED: "false"     # clusters cannot be added or edited from the UI
+      JAVA_OPTS: -Xmx192m -Xss512k
+    ports:
+      - "127.0.0.1:${TOOLS_CONSOLE_PORT:-28085}:8080"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384m
+          pids: 128
+
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v3.16.0   # published 2026-11-05
+    networks: [apps, default]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1d
+      - --web.listen-address=:9090
+    user: "65534:65534"
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${TOOLS_PROMETHEUS_PORT:-28090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 128
+
+volumes:
+  prometheus-data:

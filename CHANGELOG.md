@@ -4,6 +4,13 @@ Formato según [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Vers
 [SemVer](https://semver.org/lang/es/). Los servicios y los contratos se versionan por separado
 ([README](README.md#versionado)).
 
+## [Unreleased]
+
+### Added
+
+- `docker-compose.tools.yml` y `./run.sh tools up|down [dev|staging]`: Kafka UI (kafbat, solo lectura) y Prometheus locales
+  (opcionales, nunca en production), con `infra/observability/prometheus.yml` y las reglas de `alerts.yml`.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

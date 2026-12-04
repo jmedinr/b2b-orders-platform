@@ -9,6 +9,7 @@
 #   ./run.sh e2e [env]          QA end-to-end regression suite (Playwright) against a RUNNING dev (default) or staging; never
 #                               production. HTML report and traces: e2e/playwright-report/ (E2E_REPORT_DIR to change it)
 #   ./run.sh load [env]         small load test (LOAD_ORDERS=1000, LOAD_RATE=50/s) against a RUNNING dev or staging; never production
+#   ./run.sh tools up|down [env]  Kafka UI (read-only) + Prometheus (local QA) beside a RUNNING dev (default) or staging; never production
 #   ./run.sh smoke [env]        smoke test an environment: dev (default), staging or production
 #   ./run.sh status             running environments
 #   ./run.sh down [env] [-v]    stop an environment (dev by default); -v also deletes its data volumes
@@ -27,7 +28,7 @@ PLATFORM_VERSION="1.0.0"
 VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -188,6 +189,32 @@ cmd_load() {
   qa_run "$env" "Load test" node dist/load/load-test.js
 }
 
+# Local QA tools (docker-compose.tools.yml): their own Compose project beside a RUNNING dev or staging, never production.
+# Deployments (scripts/deploy.sh) load docker-compose.yml only, so these tools can never reach production.
+cmd_tools() {
+  local action="${1:-}" env="${2:-dev}" project console prometheus
+  case "$action" in up|down) ;; *) die "usage: ./run.sh tools up|down [dev|staging]" ;; esac
+  [ "$env" != "production" ] || die "the local tools do not run against production (dev or staging)"
+  project="$(project_of "$env")"
+  case "$env" in
+    dev) console=28085; prometheus=28090 ;;
+    *) console=18085; prometheus=18090 ;;
+  esac
+  export TOOLS_ENV="$env" TOOLS_CONSOLE_PORT="${TOOLS_CONSOLE_PORT:-$console}" TOOLS_PROMETHEUS_PORT="${TOOLS_PROMETHEUS_PORT:-$prometheus}"
+  local port
+  for port in "$TOOLS_CONSOLE_PORT" "$TOOLS_PROMETHEUS_PORT"; do
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]       || die "invalid port '${port}' (TOOLS_CONSOLE_PORT / TOOLS_PROMETHEUS_PORT must be 1-65535)"
+  done
+  if [ "$action" = "down" ]; then
+    docker compose -p "${project}-tools" -f docker-compose.tools.yml down
+    return
+  fi
+  docker network inspect "${project}_data" >/dev/null 2>&1 \
+    || die "environment '${env}' is not running (network ${project}_data not found); start it first (./run.sh up, or ./run.sh staging)"
+  docker compose -p "${project}-tools" -f docker-compose.tools.yml up -d --wait
+  echo "Kafka UI: http://127.0.0.1:${TOOLS_CONSOLE_PORT}   Prometheus: http://127.0.0.1:${TOOLS_PROMETHEUS_PORT} (alerts: /alerts)"
+}
+
 case "${1:-help}" in
   up) cmd_up ;;
   test) cmd_test ;;
@@ -197,6 +224,7 @@ case "${1:-help}" in
   smoke) shift; cmd_smoke "${1:-dev}" ;;
   e2e) shift; cmd_e2e "${1:-dev}" ;;
   load) shift; cmd_load "${1:-dev}" ;;
+  tools) shift; cmd_tools "$@" ;;
   status) docker compose ls --filter name=b2b-orders ;;
   down) shift; cmd_down "$@" ;;
   help|-h|--help) usage ;;
