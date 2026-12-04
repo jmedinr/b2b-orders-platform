@@ -22,6 +22,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.b2b.orders.infrastructure.observability.EventLog;
 import com.b2b.orders.infrastructure.observability.LogEvents;
 import org.slf4j.Logger;
@@ -45,8 +46,14 @@ final class ApiCaller implements AutoCloseable {
     private final ExecutorService clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final HttpClient http;
     private final RestClient rest;
+    private final ClientExchange exchange;
 
     ApiCaller(ExternalApiProperties settings) {
+        this(settings, null);
+    }
+
+    /** {@code exchangeOverride} replaces the real transport in tests; {@code null} keeps the {@code RestClient}. */
+    ApiCaller(ExternalApiProperties settings, ClientExchange exchangeOverride) {
         this.settings = settings;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(settings.connectTimeout())
@@ -57,6 +64,7 @@ final class ApiCaller implements AutoCloseable {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http, clientExecutor);
         factory.setReadTimeout(settings.readTimeout());
         this.rest = RestClient.builder().requestFactory(factory).defaultHeader("Accept", MEDIA_JSON).build();
+        this.exchange = exchangeOverride != null ? exchangeOverride : this::exchange;
     }
 
     <T> T call(ExternalTarget target, URI uri, CallTrace trace, Semaphore permits, Deadline deadline,
@@ -80,31 +88,51 @@ final class ApiCaller implements AutoCloseable {
     private <T> Outcome<T> attempt(ExternalTarget target, URI uri, CallTrace trace, Semaphore permits,
             Deadline deadline, ResponseMapper<T> mapper, int attemptNumber) {
         acquire(target, permits, deadline);
+        Duration remaining = deadline.remaining();
+        if (remaining.isZero()) {
+            permits.release();
+            throw budgetExhausted(target);
+        }
         try {
-            Duration remaining = deadline.remaining();
-            if (remaining.isZero()) {
-                throw budgetExhausted(target);
-            }
             long startedAt = System.nanoTime();
-            ApiResponse response = send(target, uri, trace, deadline);
+            ApiResponse response = send(target, uri, trace, permits, deadline);
             EventLog.info(LOG, LogEvents.EXTERNAL_CALL, "external call target={} attempt={} status={} durationMs={}", target,
                     attemptNumber, response.status(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
             return mapper.map(response);
         } catch (TransportFailure failure) {
             return new Outcome.Retry<>(failure.getMessage(), Optional.empty());
-        } finally {
-            permits.release();
         }
     }
 
-    /** The whole exchange, body included, is bounded: a server that stalls after the headers is cut as well. */
-    private ApiResponse send(ExternalTarget target, URI uri, CallTrace trace, Deadline deadline) throws TransportFailure {
-        Future<ApiResponse> pending = clientExecutor.submit(() -> exchange(uri, trace));
+    /**
+     * The whole exchange, body included, is bounded: a server that stalls after the headers is cut as well. The permit
+     * is handed over to the exchange task and released only when the exchange really ends (after a timeout the
+     * cancelled task still has to close its connection), so client requests in flight never exceed the permits.
+     */
+    private ApiResponse send(ExternalTarget target, URI uri, CallTrace trace, Semaphore permits, Deadline deadline)
+            throws TransportFailure {
+        AtomicBoolean started = new AtomicBoolean();
+        Future<ApiResponse> pending;
+        try {
+            pending = clientExecutor.submit(() -> {
+                if (!started.compareAndSet(false, true)) {
+                    return null;
+                }
+                try {
+                    return exchange.execute(uri, trace);
+                } finally {
+                    permits.release();
+                }
+            });
+        } catch (RuntimeException e) {
+            permits.release();
+            throw e;
+        }
         Duration limit = min(settings.readTimeout().plus(settings.connectTimeout()), deadline.remaining());
         try {
             return pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            pending.cancel(true);
+            cancel(pending, started, permits);
             throw new TransportFailure("timeout");
         } catch (ExecutionException e) {
             if (isRetryable(e.getCause())) {
@@ -112,9 +140,17 @@ final class ApiCaller implements AutoCloseable {
             }
             throw definitive(target, e.getCause());
         } catch (InterruptedException e) {
-            pending.cancel(true);
+            cancel(pending, started, permits);
             Thread.currentThread().interrupt();
             throw new TransientInfrastructureException("HTTP call interrupted: the process is stopping");
+        }
+    }
+
+    /** A task cancelled before it ever ran will not release its permit, so the canceller does it. */
+    private static void cancel(Future<ApiResponse> pending, AtomicBoolean started, Semaphore permits) {
+        pending.cancel(true);
+        if (started.compareAndSet(false, true)) {
+            permits.release();
         }
     }
 

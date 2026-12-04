@@ -54,6 +54,7 @@ deuda, riesgos y siguiente paso. Solo lo relevante para evaluar; el detalle vive
 | El presupuesto de 10 s se superaba hasta `read + connect` | Cada intento espera `min(read + connect, presupuesto restante)` |
 | Un `PENDING` reciente es normal (milisegundos) | El gauge cuenta solo los de más de 60 s; `NaN` con su propia alerta si MongoDB no responde |
 | Avisos en `lz4-java`, `snappy-java`, `commons-compress` y `commons-lang3` (transitivas) | `dependencyManagement` fija versiones corregidas, sin excepciones en `osv-scanner.toml` |
+| El permiso del semáforo de 8 llamadas se liberaba al devolver `send`, aun tras un timeout con solo `cancel(true)`: un reintento u otro producto lo tomaba con el intercambio HTTP aún en vuelo (pico observado: 9) | `ApiCaller` libera el permiso en el `finally` de la propia tarea del intercambio (tras cerrar la conexión); garantía "peticiones cliente en vuelo ≤ 8", con test de regresión `ApiCallerPermitTest` |
 
 ## 3. Deuda técnica consciente
 

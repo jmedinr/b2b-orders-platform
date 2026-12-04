@@ -3,7 +3,7 @@ package com.b2b.orders.infrastructure.http;
 import static com.b2b.orders.infrastructure.http.HttpTestData.clientJson;
 import static com.b2b.orders.infrastructure.http.HttpTestData.orderWithProducts;
 import static com.b2b.orders.infrastructure.http.HttpTestData.productJson;
-import static com.b2b.orders.infrastructure.http.HttpTestData.settings;
+import static com.b2b.orders.infrastructure.http.HttpTestData.patientSettings;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.b2b.orders.application.port.out.Enrichment;
@@ -13,19 +13,23 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /** RNF-04: an order of 100 items never has more than 8 product requests in flight. */
 class ProductConcurrencyTest {
 
-    private static final long HANDLING_MILLIS = 40;
+    private static final int LIMIT = 8;
+    private static final long LATCH_TIMEOUT_SECONDS = 10;
 
     @Test
     void should_never_exceed_eight_product_requests_in_flight() throws IOException {
         AtomicInteger inFlight = new AtomicInteger();
         AtomicInteger peak = new AtomicInteger();
+        CountDownLatch limitReached = new CountDownLatch(1);
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/clients/", exchange -> reply(exchange,
@@ -34,7 +38,10 @@ class ProductConcurrencyTest {
             int now = inFlight.incrementAndGet();
             peak.accumulateAndGet(now, Math::max);
             try {
-                Thread.sleep(HANDLING_MILLIS);
+                if (now == LIMIT) {
+                    limitReached.countDown();
+                }
+                limitReached.await(LATCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -48,11 +55,11 @@ class ProductConcurrencyTest {
         });
         server.start();
         try (HttpEnrichmentAdapter adapter = new HttpEnrichmentAdapter(
-                settings("http://127.0.0.1:" + server.getAddress().getPort()), new PassThroughProductCache())) {
+                patientSettings("http://127.0.0.1:" + server.getAddress().getPort()), new PassThroughProductCache())) {
             Enrichment result = adapter.enrich(orderWithProducts(100));
 
             assertThat(result.products()).hasSize(100);
-            assertThat(peak.get()).isBetween(2, 8);
+            assertThat(peak.get()).isEqualTo(LIMIT);
         } finally {
             server.stop(0);
         }
