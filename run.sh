@@ -161,12 +161,12 @@ qa_run() {
   faults="$(fault_injection_of "$project" "$env")"
   report="${E2E_REPORT_DIR:-$(host_dir .)/e2e/playwright-report}"
   mkdir -p "$report"
-  chmod 0777 "$report"   # the container user (node, uid 1000) is not the host user
+  chmod 0775 "$report"   # not world-writable; the container runs with the host uid/gid (--user) below
   echo "== ${label} against ${project} (fault injection: ${faults:-false})"
   export E2E_REPORT_DIR="$report"
   docker compose -p "$project" -f docker-compose.yml --profile qa build qa-e2e
-  # --no-deps: the target stack is never touched by a test run
-  FAULT_INJECTION_EXPECTED="${faults:-false}"     docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps qa-e2e "$@"
+  # --no-deps: the target stack is never touched by a test run. --user: the report is written as the host user.
+  FAULT_INJECTION_EXPECTED="${faults:-false}" docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps --user "$(id -u):$(id -g)" qa-e2e "$@"
 }
 
 cmd_e2e() {
@@ -176,7 +176,8 @@ cmd_e2e() {
 # Load figures are meaningless with fault injection on, so it must be off in the target.
 cmd_load() {
   local env="${1:-dev}"
-  [ "$env" = "production" ] || [ "$(fault_injection_of "$(project_of "$env")" "$env")" != "true" ]     || die "fault injection is enabled in '${env}': restart it with FAULT_INJECTION_ENABLED=false for a load test"
+  [ "$env" = "production" ] || [ "$(fault_injection_of "$(project_of "$env")" "$env")" != "true" ] \
+    || die "fault injection is enabled in '${env}': restart it with FAULT_INJECTION_ENABLED=false for a load test"
   qa_run "$env" "Load test" node dist/load/load-test.js
 }
 

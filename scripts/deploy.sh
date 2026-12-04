@@ -22,6 +22,15 @@ esac
 
 : "${PRODUCTS_API_IMAGE:?}" "${CLIENTS_API_IMAGE:?}" "${ORDER_PROCESSOR_IMAGE:?}" "${KAFKA_INIT_IMAGE:?}"
 
+# The QA runner (profile "qa") must never be part of a deployment: ignore an inherited COMPOSE_PROFILES and refuse
+# if the base file would start qa-e2e anyway (RS-25, T-36).
+export COMPOSE_PROFILES=""
+services="$(docker compose -f docker-compose.yml config --services)"
+if grep -qx 'qa-e2e' <<< "$services"; then
+  echo "refusing to deploy: qa-e2e is part of the deployed service set (it must stay under profiles: [qa])" >&2
+  exit 2
+fi
+
 echo "== Deploy to $TARGET ($COMPOSE_PROJECT_NAME)"
 # docker-compose.yml alone: the override would publish Kafka and MongoDB ports (RS-10)
 docker compose -f docker-compose.yml up -d --no-build --pull missing --remove-orphans --wait --wait-timeout 300

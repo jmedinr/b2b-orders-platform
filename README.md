@@ -226,7 +226,7 @@ la suite QA.
 **CI** (`.github/workflows/ci.yml`, en runners de GitHub): formato, vet, lint, typecheck, pruebas con cobertura,
 contratos (deriva, `oasdiff` con canarios, validación de ejemplos), `gitleaks`, `osv-scanner`, `govulncheck`,
 `npm audit`, `hadolint`, `promtool`, `actionlint`, `zizmor`, política de contenedores, despliegue a staging, suite QA
-contra staging y la negativa a promover a production un código que no pasó staging.
+contra staging.
 
 ## Infraestructura
 
@@ -415,7 +415,7 @@ instancia, no por cliente. `order-processor` trata el 429 como transitorio.
 
 - Caché en memoria (Caffeine) de las consultas a `products-api`, detrás del puerto `ProductCache`, intercambiable.
 - **TTL 60 s** (`PRODUCT_CACHE_TTL`) y **máximo 10 000 entradas**. Un producto cambiado puede verse desactualizado como
-  máximo un TTL. `0s` la desactiva. Los clientes no se cachean.
+  máximo un TTL. `0s` la desactiva. También guarda las respuestas negativas definitivas (no encontrado, no vendido) durante un TTL; nunca los errores transitorios. Los clientes no se cachean.
 
 ### Versionado
 
@@ -443,6 +443,7 @@ instancia, no por cliente. `order-processor` trata el 429 como transitorio.
 - **`/prometheus` y `/health` comparten el puerto HTTP** del servicio, sin autenticación. No exponen datos de pedidos ni de
   clientes. En producción irían en un puerto de gestión separado o en una red de monitorización.
 - **Sin *readiness*.** Solo hay *liveness*. Una dependencia caída no aparece en `/health`; el consumidor se detiene por su cuenta.
+- **`kafkajs` sin mantenimiento desde 2023** (solo en la suite QA, no en los servicios): se acepta mientras sea herramienta de pruebas; sustituir por otro cliente si aparece una vulnerabilidad.
 - **Sin *rollback*.** Un despliegue defectuoso se corrige con un commit nuevo y un nuevo despliegue. El script de entrega
   no tiene vuelta atrás.
 - **Un broker de Kafka y un nodo de MongoDB** (factor de replicación 1). Simulan el despliegue; no demuestran tolerancia
@@ -472,8 +473,8 @@ Esta sección recoge hechos del desarrollo; el autor debe completarla y revisarl
 
 - **Herramienta:** Claude Code orquestó subagentes especializados (`developer`, `code-reviewer`, `security-reviewer`
   y `debugger`); cada fase pasó una revisión de código y una de seguridad en paralelo.
-- **Decisiones del autor:** los entornos (staging es el único entorno de pruebas), la separación entre despliegue y QA
-  (QA escribe la marca "verificado en staging"), la identidad de git, la regla de leer primero la guía del
+- **Decisiones del autor:** los entornos (staging es el único entorno de pruebas), la separación entre despliegue y QA,
+  la identidad de git, la regla de leer primero la guía del
   enunciado y que `taxRegime SIMPLIFIED` se trata como `GENERAL` (PDF §7).
 - **Integración:** el autor aprobó e integró cada PR tras un CI en verde. Las verificaciones en staging se hicieron con
   su autorización explícita.

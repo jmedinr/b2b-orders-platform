@@ -125,7 +125,7 @@ Basados en OWASP ASVS 5.0, OWASP API Security Top 10 (2023) y OWASP Top 10 CI/CD
 | RS-05 | Sin secretos en el repositorio ni en las imágenes | ASVS V13 · CWE-798 | ✅ `.dockerignore` y `gitleaks` |
 | RS-06 | Logs seguros: JSON escapado; sin nombres, identificación fiscal, cargas completas ni secretos; correlación validada | ASVS V16 · CWE-117 · CWE-532 | ✅ |
 | RS-07 | Errores genéricos RFC 9457, sin *stack trace* ni causa; la DLT solo lleva la clase de excepción | ASVS V16 · CWE-209 | ✅ |
-| RS-08 | Cabeceras de seguridad y ningún rastro del framework, en los tres servicios | ASVS V3 · API8:2023 | ✅ `clients-api`, `products-api`, `order-processor` |
+| RS-08 | Cabeceras de seguridad y ningún rastro del framework, en los tres servicios (`order-processor` añade `frame-ancestors 'none'` a su CSP) | ASVS V3 · API8:2023 | ✅ `clients-api`, `products-api`, `order-processor` |
 | RS-09 | Mínimo privilegio en contenedores: no root, solo lectura, `cap_drop: ALL`, `no-new-privileges`, límites; excepciones justificadas (Kafka, MongoDB, `kafka-init`) | CIS Docker · CWE-250 | ✅ `scripts/check-container-policy.sh` (probado con una mutación) |
 | RS-10 | Aislamiento de red: solo `order-processor` alcanza Kafka y MongoDB; red `data` `internal`; sin puertos de Kafka ni MongoDB en staging y production. Excepción: `qa-e2e` (perfil `qa`, nunca en production) | ASVS V13 · CWE-668 | ✅ `smoke-test.sh` comprueba que `apps` no alcanza Kafka ni MongoDB |
 | RS-11 | Cadena de suministro: versiones exactas, `npm ci --ignore-scripts`, checksum de Maven y `-C`, escaneo (`osv-scanner`, `govulncheck`, `npm audit`) | ASVS V15 · OWASP A06/A08 | 🟡 *digests* de imagen pendientes; excepción con fecha en `osv-scanner.toml` y ADR-006 |
@@ -139,9 +139,9 @@ Basados en OWASP ASVS 5.0, OWASP API Security Top 10 (2023) y OWASP Top 10 CI/CD
 | RS-20 | Deserialización segura: DTO fijo sin `__TypeId__` ni tipos desde el cable; claves duplicadas y tokens sobrantes = `VALIDATION_ERROR`; la DLT descarta cabeceras entrantes `x-*`, `kafka_*` y `__*` | ASVS V1 · CWE-502 · CWE-436 | ✅ `KafkaAdaptersIT`, `OrderCreatedParserTest` |
 | RS-21 | Rate limiting por instancia: `RATE_LIMIT_PER_SECOND` (200) con `429 RATE_LIMITED` y `Retry-After: 1` | API4:2023 · CWE-770 | ✅ `products-api` y `clients-api` (límite de instancia, no por cliente) |
 | RS-22 | Sin datos de error internos: 5xx genérico en las tres APIs, `instance` escapado, valores rechazados no repetidos | CWE-209 | ✅ |
-| RS-23 | Tamaños de Tomcat acotados: cabeceras 16 KiB, formularios 8 KiB, `max-swallow-size` 64 KiB, hilos 50, cola 100 | CWE-400 · CWE-770 | ✅ |
+| RS-23 | Tamaños de Tomcat acotados: cabeceras 16 KiB, formularios 8 KiB, `max-swallow-size` 64 KiB, `max-connections` (en lugar de `threads.max`), cola 100 | CWE-400 · CWE-770 | ✅ |
 | RS-24 | Endpoint interno sin autenticación: `GET /orders/{orderId}` expone el resultado a cualquiera con acceso a la red `apps` | API2:2023 · CWE-306 | ⚪ aceptado en local; pendiente en producción |
-| RS-25 | Excepción RS-10 para `qa-e2e`: conecta a `data` para publicar y leer Kafka; solo perfil `qa`, bloqueado en production | CWE-668 | ⚪ aceptada, con controles en `check-container-policy.sh` |
+| RS-25 | Excepción RS-10 para `qa-e2e`: conecta a `data` para alcanzar Kafka y MongoDB (publicar y leer); solo perfil `qa`, solo el *test-runner*, bloqueado en production | CWE-668 | ⚪ aceptada, con controles en `check-container-policy.sh` |
 
 ## 7. Modelo de amenazas (STRIDE)
 
@@ -200,7 +200,7 @@ una prueba automatizada.
 | T-31 | I / D | Exposición de `env`, `heapdump` o métricas con IDs | M | M | Lista cerrada (`health` y `prometheus`); `/prometheus` en el mismo puerto | `HealthEndpointTest` | 🟡 puerto de gestión pendiente |
 | T-32 | T | Un PR relaja la validación sin romper la compatibilidad | M | A | CODEOWNERS en `contracts/**` | Job `contracts` | 🟡 sin test de invariantes |
 | T-35 | T / D | La simulación de fallos queda activa en production | B | A | Desactivada por defecto; `deploy.sh` la fuerza a `false` | `deploy.sh`, `./run.sh e2e` | ✅ |
-| T-36 | T / E | Superficie de cadena de suministro de la suite QA | M | M | Versiones exactas, `npm ci --ignore-scripts`, perfil `qa` que se niega en production | `check-container-policy.sh` | ✅ |
+| T-36 | T / E | Superficie de cadena de suministro de la suite QA | M | M | Versiones exactas, `npm ci --ignore-scripts`, perfil `qa` que `run.sh` niega en production y `deploy.sh` vacía (`COMPOSE_PROFILES=""`) y rechaza si `qa-e2e` aparece en el modelo base | `check-container-policy.sh` | ✅ |
 
 ### 7.4 Riesgos aceptados
 

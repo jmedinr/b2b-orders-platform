@@ -95,8 +95,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.5"
-          memory: 256m
+          cpus: "1.0"       # each Kafka CLI call starts a JVM: at 0.5 CPU the one-shot job outlived the dependants' wait
+          memory: 512m
           pids: 128
     logging:
       driver: json-file
@@ -261,7 +261,7 @@ services:
 
   # QA test runner (./run.sh e2e / ./run.sh load): NOT an environment; it runs against dev or staging. Only under the
   # "qa" profile: `docker compose up` and deployments never start it (deploy.sh clears COMPOSE_PROFILES and refuses
-  # if it is in the model). pull_policy never: the image is always a local build, never a registry image that happens
+  # (exit 2) if qa-e2e is listed by `compose config --services` without the profile). pull_policy never: the image is always a local build, never a registry image that happens
   # to share the name.
   # RS-10 exception, only for this container: it joins the data network (it publishes to and reads from Kafka for the
   # order-flow tests) and the apps network (the APIs and order-processor). It is never deployed to production.
@@ -282,6 +282,7 @@ services:
       LOAD_ORDERS: ${LOAD_ORDERS:-1000}
       LOAD_RATE: ${LOAD_RATE:-50}
       LOAD_TIMEOUT_S: ${LOAD_TIMEOUT_S:-120}
+      HOME: /tmp                # run.sh runs the container with the host uid, which has no home directory
     volumes:
       # HTML report and traces (uploaded by CI when the run fails). Set by run.sh; a directory of the checkout.
       - ${E2E_REPORT_DIR:-./e2e/playwright-report}:/report

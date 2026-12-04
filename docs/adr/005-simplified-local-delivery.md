@@ -38,8 +38,7 @@ staging → production con *smoke test* y *rollback*.
 
 `ci.yml` corre en cada PR hacia `release` o `main` (sobre el commit de merge resultante): build, lint, pruebas, contratos,
 seguridad (gitleaks, osv-scanner, hadolint, zizmor, shellcheck, política de contenedores) y el mismo flujo de
-entrega que se usa en local: `./run.sh staging` → `./run.sh production`, más la negativa a promover código que no
-pasó staging. Así el CI prueba `run.sh`, `deploy.sh` y la promoción, no solo el arranque del stack. Permisos mínimos (`permissions: {}` y solo lectura por job), acciones fijadas por SHA, ningún
+entrega que se usa en local: `./run.sh staging` → `./run.sh e2e staging`. Así el CI prueba `run.sh` y `deploy.sh`, no solo el arranque del stack. Permisos mínimos (`permissions: {}` y solo lectura por job), acciones fijadas por SHA, ningún
 secreto. `scripts/check-workflow-runners.sh` falla si un workflow intenta usar un runner que no sea de GitHub o un
 workflow reutilizable de otro repositorio.
 
@@ -49,19 +48,14 @@ workflow reutilizable de otro repositorio.
 |---|---|
 | `./run.sh up` / `down` | Entorno de desarrollo (`b2b-orders-dev`) y su *smoke test* |
 | `./run.sh test` | Pruebas de los tres servicios dentro de contenedores |
-| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<versión>` desde `git archive HEAD`, despliega `b2b-orders-staging` y ejecuta el *smoke test*. No marca nada: la marca la escribe QA |
-| `./run.sh production [ref]` | Despliega en `b2b-orders-production` las etiquetas `staging-verified-<versión>` del código de `ref` (por defecto `HEAD`). No construye |
+| `./run.sh staging` | Construye las imágenes `b2b-orders/<servicio>:<versión>` desde `git archive HEAD`, despliega `b2b-orders-staging` y ejecuta el *smoke test* |
+| `./run.sh production` | Construye igual y despliega `b2b-orders-production` (simulación de fallos siempre apagada) |
 
-- **Versión = árbol de código de git** (`HEAD^{tree}` abreviado a 12 caracteres), no el commit. El merge de
-  `release` en `main` crea un commit nuevo con el mismo árbol, así que production en `main` encuentra lo que pasó
-  staging en `release`; si el código difiere, se niega. Mismo principio que `verified-tree` en ADR-004.
-- `staging` exige un árbol de trabajo limpio y construye desde `git archive HEAD`: los archivos ignorados nunca
-  entran en una imagen. `./run.sh e2e staging` (QA) deriva la versión de las imágenes en marcha (las cuatro, misma versión), exige que sea la de `HEAD`, construye la imagen QA desde `git archive HEAD`, borra la marca previa de esa versión y solo etiqueta `staging-verified-<versión>` si la suite pasa; `e2e dev` nunca marca.
-- `production` despliega la propia etiqueta `staging-verified-<versión>`, no `:<versión>`: esa etiqueta solo la escribe QA tras una
-  suite correcta en staging, mientras que `:<versión>` cambia en cada build.
-- `scripts/deploy.sh` mantiene el *rollback* de los cuatro servicios (fallo de salud, *smoke test* o Ctrl+C) y la
-  negativa a desplegar con el proyecto antiguo `b2b-orders` activo. Acepta etiquetas locales por versión
-  (con o sin `staging-verified-`) o imágenes fijadas por *digest*; nunca `latest`.
+- `staging` y `production` exigen un árbol de trabajo limpio y construyen desde `git archive HEAD`: los archivos
+  ignorados nunca entran en una imagen. La versión de las imágenes es el árbol de git (ver la actualización de 2026-12-03).
+- `scripts/deploy.sh` se niega a desplegar con el proyecto antiguo `b2b-orders` activo y vacía `COMPOSE_PROFILES`
+  (se niega, código 2, si `qa-e2e` apareciera en el modelo base). Acepta etiquetas locales por versión o imágenes
+  fijadas por *digest*; nunca `latest`.
 - Portable: bash 3.2 (macOS), Linux y Git Bash en Windows; `shellcheck` en CI.
 
 ### 3. Ramas
@@ -85,9 +79,6 @@ repositorio*).
 - **El despliegue ya no es automático:** hay que ejecutar `./run.sh staging` tras integrar en `release`. Para un
   proyecto local de una persona es un comando; en un equipo real el despliegue lo haría un CD hacia un entorno
   compartido (ver *Condiciones para revisar*).
-- **La marca `staging-verified` es local:** vive en el Docker de quien desplegó. No prueba nada a terceros (lo que sí
-  hacía la etiqueta en GHCR), y alguien con acceso al Docker local podría crearla a mano. Se acepta: quien tiene ese
-  acceso ya controla los contenedores.
 - **Sin artefacto compartido:** cada máquina construye sus imágenes. Los Dockerfiles fijan versiones exactas
   de las imágenes base, así que las diferencias entre máquinas se limitan a lo que cambie en los repositorios de
   paquetes en el momento del build.
@@ -99,7 +90,7 @@ El despliegue (`scripts/deploy.sh`) despliega y comprueba que el entorno está s
 fallos debe estar apagada, T-35; si no, *rollback*). Las pruebas funcionales de las APIs viven en una suite QA
 aparte (`e2e/`; `qa-e2e` no es un entorno sino un contenedor ejecutor de pruebas, bajo `profiles: ["qa"]`) que se ejecuta con `./run.sh e2e [dev|staging]` contra un
 entorno ya levantado. `deploy.sh` nunca la invoca, y `run.sh` se niega a ejecutarla contra production. El CI la
-ejecuta contra staging como un paso propio, tras el despliegue. **La marca `staging-verified-<versión>` que production exige la escribe QA (`./run.sh e2e staging`, solo si la suite pasa), no el despliegue.**
+ejecuta contra staging como un paso propio, tras el despliegue.
 
 ## Actualización 2026-12-03: entrega podada
 
@@ -118,8 +109,9 @@ Se eliminó lo que no aportaba a un proyecto local de una persona. Dos entornos 
 - El job `deployment-test` del CI queda en: staging, *smoke test*, QA e2e y limpieza.
 - La red `data` es `internal`.
 
-Donde esta página describe marcas, `staging-verified`, *rollback* o la negativa a promover, ha quedado superada por
-esta actualización.
+Historia: la versión inicial de este ADR incluía promoción por árbol con la etiqueta local `staging-verified-<versión>`
+(escrita por QA), *rollback* automático y la negativa a promover a production código que no pasó staging. Todo ello
+se eliminó en esta actualización.
 
 ## Condiciones para revisar esta decisión
 

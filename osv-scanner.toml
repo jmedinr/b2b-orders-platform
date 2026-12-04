@@ -6,42 +6,49 @@
 # effectiveUntil is the current spelling of the expiry key (verified with osv-scanner v2.7.1: an expired date makes
 # the advisories reappear).
 
-# glob and minimatch: development and QA tooling only. clients-api (Jest, @nestjs/cli) and the e2e suite (Jest, via
-# test-exclude) use them to match repository-controlled patterns, never request input, so the ReDoS advisories are
-# not reachable. The QA test-runner image (e2e/Dockerfile) does include Jest, hence these packages; the service
-# images do not. Checked 2026-12-03: `npm audit fix` without --force changes nothing; the fixes need majors
+# glob and minimatch: clients-api development tooling only (Jest, @nestjs/cli, test-exclude). They match
+# repository-controlled patterns, never request input, so the ReDoS advisories are not reachable. The e2e suite no
+# longer uses Jest (Playwright), so the exceptions remain only for clients-api; the service images do not ship them. Checked 2026-12-03: `npm audit fix` without --force changes nothing; the fixes need majors
 # (jest 30, @nestjs/cli 12). Re-evaluate at expiry.
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev/QA tooling only, via @nestjs/cli, test-exclude and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix needs upstream update"
+reason = "glob (clients-api dev tooling only, via @nestjs/cli, test-exclude and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix needs upstream update"
 
 [[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "glob (dev/QA tooling only, via @nestjs/cli and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix requires glob 14 (major), upstream pin"
+reason = "glob (clients-api dev tooling only, via @nestjs/cli and Jest); patterns are repo-controlled, no untrusted input; not in the service images; fix requires glob 14 (major), upstream pin"
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
+reason = "minimatch (clients-api dev tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-01-02T00:00:00Z
-reason = "minimatch (dev/QA tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
+reason = "minimatch (clients-api dev tooling only, via test-exclude and glob); patterns are repo-controlled, no untrusted input; not in the service images; fix requires minimatch 11 (major)"
 
 # spring-webmvc 6.2.19 (order-processor): the fixes exist only in 7.x (Spring Boot 4), which the challenge excludes
-# (Boot 3.x is a constraint). Not reachable: the web layer only serves the actuator /health endpoint; there is no
-# SSE endpoint rendering fragments and no XsltView. Exit: Boot 4 migration (ADR-006). Expires in 3 months.
+# (Boot 3.x is a constraint). Not reachable: the web layer serves the actuator endpoints and GET /orders/{orderId} (JSON); there
+# is no SSE endpoint rendering fragments and no XsltView. Exit: Boot 4 migration (ADR-006). Expires in 3 months.
 
 [[IgnoredVulns]]
 id = "GHSA-j9f9-w8pj-32f8"
 effectiveUntil = 2027-03-01T00:00:00Z
-reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health and prometheus (no SSE or XSLT paths): no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves actuator health/prometheus and GET /orders/{orderId} as JSON (no SSE or XSLT paths): no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
 
 [[IgnoredVulns]]
 id = "GHSA-pc63-qcmh-9cmg"
 effectiveUntil = 2027-03-01T00:00:00Z
-reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves only actuator health and prometheus (no SSE or XSLT paths): no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+reason = "spring-webmvc 6.2.x without a fix (7.x only); order-processor serves actuator health/prometheus and GET /orders/{orderId} as JSON (no SSE or XSLT paths): no SSE fragment rendering, no XsltView; exit is the Boot 4 migration, see ADR-006"
+
+# spring-web 6.2.19 (order-processor): EscapedErrors XSS (CVE-2026-59281). Not reachable: the service is a JSON API with
+# no HTML views and never renders Errors objects into markup. The fix is in 7.x only; exit is the Boot 4 migration (ADR-006).
+
+[[IgnoredVulns]]
+id = "GHSA-549f-4rpc-3rw9"
+effectiveUntil = 2027-03-01T00:00:00Z
+reason = "spring-web 6.2.19 EscapedErrors XSS (CVE-2026-59281): order-processor is a JSON API, no HTML views and no rendering of Errors objects; fix in 7.x only, exit is the Boot 4 migration, see ADR-006"

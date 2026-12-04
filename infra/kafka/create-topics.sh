@@ -32,24 +32,40 @@ until "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --list >/dev/null 2>&1; do
   sleep "$READY_DELAY_SECONDS"
 done
 
+# One JVM start per Kafka CLI call is the dominant cost here, so each topic takes two calls: create, then a single
+# describe that serves both the config convergence check and the partition guard.
+describe_topic() {
+  "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic "$1"
+}
+
 create_topic() {
   name="$1"
   retention_ms="$2"
   max_message_bytes="$3"
   "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
     --topic "$name" --partitions "$PARTITIONS" --replication-factor "$REPLICATION" \
-    --config "retention.ms=$retention_ms" --config "max.message.bytes=$max_message_bytes"     --config "message.timestamp.type=$TIMESTAMP_TYPE"
-  # --if-not-exists leaves an existing topic untouched; applying the same values again is idempotent and makes
-  # a topic created by an earlier version of this script converge.
-  "$CONFIGS_BIN" --bootstrap-server "$BOOTSTRAP" --alter --entity-type topics --entity-name "$name"     --add-config "retention.ms=$retention_ms,max.message.bytes=$max_message_bytes,message.timestamp.type=$TIMESTAMP_TYPE"
+    --config "retention.ms=$retention_ms" --config "max.message.bytes=$max_message_bytes" --config "message.timestamp.type=$TIMESTAMP_TYPE"
+  description="$(describe_topic "$name")"
+  # --if-not-exists leaves an existing topic untouched, so a topic created by an earlier version of this script
+  # converges here: alter only when a value differs (idempotent, and a no-op for a freshly created topic).
+  case "$description" in
+    *"retention.ms=$retention_ms"*"max.message.bytes=$max_message_bytes"*) matches=1 ;;
+    *) matches=0 ;;
+  esac
+  case "$description" in *"message.timestamp.type=$TIMESTAMP_TYPE"*) ;; *) matches=0 ;; esac
+  if [ "$matches" -eq 0 ]; then
+    "$CONFIGS_BIN" --bootstrap-server "$BOOTSTRAP" --alter --entity-type topics --entity-name "$name" \
+      --add-config "retention.ms=$retention_ms,max.message.bytes=$max_message_bytes,message.timestamp.type=$TIMESTAMP_TYPE"
+    description="$(describe_topic "$name")"
+  fi
+  check_partitions "$name" "$description"
 }
 
 # --if-not-exists keeps re-runs idempotent, but it would silently ignore a changed TOPIC_PARTITIONS on an
 # existing topic. Fail loudly instead: partition counts are part of the ordering guarantees (ADR-001).
 check_partitions() {
   name="$1"
-  actual="$("$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic "$name" \
-    | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -n 1)"
+  actual="$(echo "$2" | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p' | head -n 1)"
   if [ "$actual" != "$PARTITIONS" ]; then
     echo "Topic $name has $actual partitions, expected $PARTITIONS. Kafka cannot reduce partitions and adding" >&2
     echo "them changes key-to-partition mapping: change it deliberately, not through this script." >&2
@@ -57,13 +73,12 @@ check_partitions() {
   fi
 }
 
-for spec in "orders.created.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES" "orders.processed.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES"   "orders.processing.dlt $FOURTEEN_DAYS_MS $DLT_MAX_MESSAGE_BYTES"; do
+for spec in "orders.created.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES" "orders.processed.v1 $SEVEN_DAYS_MS $MAX_MESSAGE_BYTES" "orders.processing.dlt $FOURTEEN_DAYS_MS $DLT_MAX_MESSAGE_BYTES"; do
   # shellcheck disable=SC2086  # the three fields are numbers and a name: splitting is the point
   set -- $spec
   name="$1"
   retention="$2"
   create_topic "$name" "$retention" "$3"
-  check_partitions "$name"
 done
 
 "$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic 'orders\..*'
