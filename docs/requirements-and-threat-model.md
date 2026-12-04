@@ -53,7 +53,7 @@ elegibilidad, los eventos y offsets de Kafka, los contratos y las imágenes desp
 | RF-26 | `GET /health` (*liveness*) en los tres servicios | Obl. | `health.e2e-spec.ts`, `HealthEndpointTest`, `smoke-test.sh` | ✅ |
 | RF-27 | Simulación de fallos transitorios y definitivos, activable y desactivada por defecto | Obl. | `faults_test.go`, `faults.e2e-spec.ts`, `./run.sh e2e` | ✅ |
 | RF-28 | `GET /orders/{orderId}` (solo lectura) | Opc. | `OrderProcessorApiContractTest` | ✅ |
-| RF-29 | Aplicación Flutter para consultar pedidos | Opc. | — | ⚪ no implementada |
+| RF-29 | Aplicación Flutter para consultar pedidos | Opc. | Motivo y diseño previsto en el [README](../README.md#extensión-flutter-por-qué-no-y-cómo-se-haría) | ⚪ no implementada |
 
 ## 3. Requisitos no funcionales
 

@@ -74,7 +74,7 @@ deuda, riesgos y siguiente paso. Solo lo relevante para evaluar; el detalle vive
 | Pendiente | Motivo | Siguiente paso |
 |---|---|---|
 | *Relay* de `PENDING` y herramienta de *replay* de la DLT | Opcionales; la re-entrega ya recupera y el gauge hace visible el caso | Relay que republique `PENDING` antiguos |
-| Cliente Flutter | Opcional | — |
+| Cliente Flutter | Opcional; se priorizó el alcance obligatorio y la guía advierte que una extensión superficial no suma | `GET /orders/{orderId}` ya disponible; diseño previsto en el [README](../README.md#extensión-flutter-por-qué-no-y-cómo-se-haría) |
 | E2E con MongoDB detenido (RF-21) y con el proceso muerto entre persistir y publicar (RNF-02); E2E de *replay* de un TF y de v1 → v2 | La reanudación `PENDING` y el reintento sin límite se prueban a nivel de repositorio y de `KafkaAdaptersIT` | `docker pause` sobre el contenedor de Testcontainers y un proceso hijo con `kill -9`; ampliar `OrderFailuresE2EIT` |
 | Métricas del Anexo B no implementadas y alerta de *lag* o de tasa de DLT | Opcionales | Contadores de reintentos y *lag* extremo a extremo; regla por tasa de DLT |
 | Fixtures HTTP compartidas (`contracts/examples/http/`) validadas en CI | Los stubs están en el test | Extraerlas y validarlas contra la OpenAPI |
