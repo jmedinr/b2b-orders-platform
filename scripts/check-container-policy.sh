@@ -24,8 +24,8 @@ check "every service sets no-new-privileges" \
   '.services | to_entries[] | select((.value.security_opt // []) | index("no-new-privileges:true") | not) | .key' || status=1
 check "every service limits processes" \
   '.services | to_entries[] | select((.value.pids_limit // .value.deploy.resources.limits.pids // null) == null) | .key' || status=1
-check "long-running services limit memory (exception: kafka-init, one-shot)" \
-  '.services | to_entries[] | select(.key != "kafka-init") | select(.value.deploy.resources.limits.memory == null) | .key' || status=1
+check "every service limits memory" \
+  '.services | to_entries[] | select(.value.deploy.resources.limits.memory == null) | .key' || status=1
 check "application services have a read-only filesystem (exceptions: kafka, mongodb, kafka-init)" \
   '.services | to_entries[] | select(.key | IN("kafka","mongodb","kafka-init") | not) | select(.value.read_only != true) | .key' || status=1
 check "only mongodb adds capabilities, and only CHOWN SETUID SETGID DAC_OVERRIDE" \
@@ -39,6 +39,11 @@ check "no Docker socket mounted into the stack" \
   '.services | to_entries[] | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | .key' || status=1
 check "published ports bind to 127.0.0.1 only" \
   '.services | to_entries[] | select([.value.ports[]? | .host_ip // ""] | any(. != "127.0.0.1")) | .key' || status=1
+
+# RS-10: the data network (Kafka, MongoDB) is reachable only by its own services and order-processor. The single
+# explicit exception is the QA runner qa-e2e (order-flow tests publish to Kafka); it is excluded from deployments below.
+check "only kafka, kafka-init, mongodb, order-processor and the QA runner (qa-e2e) join the data network"   '.services | to_entries[] | select((.value.networks // {}) | has("data"))
+   | select(.key | IN("kafka","kafka-init","mongodb","order-processor","qa-e2e") | not) | .key' || status=1
 
 if printf '%s' "$deployment_model" | jq -e '.services | has("qa-e2e")' >/dev/null; then
   echo "FAIL  the QA suite (qa-e2e) must not be part of the deployment model: qa-e2e"

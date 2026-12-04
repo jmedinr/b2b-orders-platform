@@ -73,6 +73,19 @@ garantía está en la escritura condicional de MongoDB ([ADR-002](002-persistenc
 - Una partición bloqueada (por ejemplo, MongoDB caído) detiene todos los pedidos de esa partición. Es el precio de
   no saltar mensajes; se mitiga con alertas de *lag*.
 
+## Actualización 2026-12-03
+
+La implementación precisó dos puntos de la decisión; el modelo (virtual threads, imperativo, semáforo) no cambia:
+
+- **Cliente HTTP:** Spring `RestClient` síncrono sobre `JdkClientHttpRequestFactory` (cliente HTTP del JDK), con
+  cuerpo acotado a 64 KiB y sin redirecciones.
+- **Ubicación:** el *executor* de hilos virtuales, el `Semaphore` de 8 llamadas y el presupuesto de 10 s viven en el
+  **adaptador HTTP** (`HttpEnrichmentAdapter`, con los reintentos en `ApiCaller`), no en `ProcessOrderService`. La
+  aplicación depende de un único `OrderEnrichmentPort` que devuelve cliente y productos juntos o falla; no usa
+  `java.util.concurrent` para esto. El MDC se copia a cada tarea (`MDC.getCopyOfContextMap()`).
+- Los puntos 3 y 4 de «Dentro de un pedido» (puertos de catálogo por producto, ubicación en `ProcessOrderService`)
+  quedan superados por esto.
+
 ## Condiciones para revisar esta decisión
 
 - Las métricas muestran *pinning* frecuente en librerías de terceros que degrada el throughput → evaluar Java 24+

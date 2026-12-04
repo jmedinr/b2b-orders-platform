@@ -3,6 +3,7 @@ package com.b2b.orders.infrastructure.kafka;
 import com.b2b.orders.application.port.out.IdGeneratorPort;
 import com.b2b.orders.domain.validation.OrderDraft;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import java.util.Optional;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
@@ -25,7 +26,6 @@ import org.springframework.util.backoff.FixedBackOff;
 final class KafkaErrorHandling {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaErrorHandling.class);
-    private static final double BACKOFF_MULTIPLIER = 2.0;
 
     private KafkaErrorHandling() {}
 
@@ -43,7 +43,7 @@ final class KafkaErrorHandling {
     static BackOff infrastructureBackOff(OrderKafkaProperties properties) {
         // No max elapsed time and no max attempts: ExponentialBackOff never stops by default.
         ExponentialBackOff backOff = new ExponentialBackOff(properties.infraBackoffInitial().toMillis(),
-                BACKOFF_MULTIPLIER);
+                KafkaConstants.BACKOFF_MULTIPLIER);
         backOff.setMaxInterval(properties.infraBackoffMax().toMillis());
         return backOff;
     }
@@ -61,9 +61,9 @@ final class KafkaErrorHandling {
             Optional<OrderDraft> draft = parser.tryParse(original.value());
             Optional<String> orderId = draft.flatMap(d -> SafeIds.of(d.orderId()));
             Optional<String> eventId = draft.flatMap(d -> SafeIds.of(d.eventId()));
-            EventLog.warn(LOG, "UNEXPECTED_ERROR", "attempts exhausted, sending to the DLT error={}",
+            EventLog.warn(LOG, LogEvents.UNEXPECTED_ERROR, "attempts exhausted, sending to the DLT error={}",
                     failure.getClass().getName());
-            deadLetters.send(original, new DeadLetterPublisher.Failure(DltCategory.UNEXPECTED_ERROR,
+            deadLetters.send(original, new DeadLetterFailure(DltCategory.UNEXPECTED_ERROR,
                     failure.getClass().getName(), DeliveryAttempt.of(original), orderId, eventId,
                     eventId.orElseGet(ids::newEventId)));
         };

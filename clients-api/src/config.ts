@@ -1,17 +1,11 @@
-export const SERVICE_NAME = 'clients-api';
-
-const DEFAULT_PORT = 8082;
-const MAX_PORT = 65535;
-const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
-const MS_PER_SECOND = 1000;
-
-export interface AppConfig {
-  readonly port: number;
-  /** Maximum time to drain connections on shutdown before the process is forced to exit. */
-  readonly shutdownTimeoutMs: number;
-  /** Special client ids simulate failures (RF-27). Off by default; never enabled in production. */
-  readonly faultInjectionEnabled: boolean;
-}
+import {
+  DEFAULT_PORT,
+  DEFAULT_RATE_LIMIT_PER_SECOND,
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
+  MAX_PORT,
+  MS_PER_SECOND,
+} from './common/constants';
+import type { AppConfig } from './common/types';
 
 /** Reads and validates configuration from the environment. Fails fast on invalid values. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -21,6 +15,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     faultInjectionEnabled: parseStrictBoolean(
       'FAULT_INJECTION_ENABLED',
       env['FAULT_INJECTION_ENABLED'],
+    ),
+    rateLimitPerSecond: parsePositiveInt(
+      'RATE_LIMIT_PER_SECOND',
+      env['RATE_LIMIT_PER_SECOND'],
     ),
   };
 }
@@ -62,4 +60,15 @@ function parseStrictBoolean(name: string, raw: string | undefined): boolean {
     return raw === 'true';
   }
   throw new Error(`${name} must be true or false, got "${raw}"`);
+}
+
+function parsePositiveInt(name: string, raw: string | undefined): number {
+  if (raw === undefined || raw === '') {
+    return DEFAULT_RATE_LIMIT_PER_SECOND;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer, got "${raw}"`);
+  }
+  return value;
 }

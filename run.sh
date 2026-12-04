@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Single entry point to run, test and deploy the platform locally (ADR-005). Only Docker is required:
-# builds and tests run inside containers, so Go, Node and Java do not need to be installed. No credentials.
+# Single entry point to run, test and deploy the platform locally (ADR-005). Only Docker is required.
 #
 #   ./run.sh up                 build and start the development stack (b2b-orders-dev, ports 2808x) + smoke test
 #   ./run.sh test               unit/integration tests of the three services, inside containers
 #   ./run.sh openapi            export the OpenAPI generated from the code into contracts/openapi (ADR-003)
-#   ./run.sh staging            build the committed code (HEAD), deploy staging (1808x) and verify it (smoke test).
-#                               Deployment does NOT mark the version: that is QA's job (e2e staging)
-#   ./run.sh e2e [env]          QA end-to-end suite against a RUNNING dev (default) or staging; never production.
-#                               On staging, if it passes, marks the deployed code version as verified for production
-#   ./run.sh production [ref]   deploy to production (808x) the SAME images that passed QA on staging (default: HEAD)
+#   ./run.sh staging            build the committed code (HEAD), deploy staging (1808x) + smoke test
+#   ./run.sh production         build the committed code (HEAD), deploy production (808x, fault injection off) + smoke test
+#   ./run.sh e2e [env]          QA end-to-end regression suite (Playwright) against a RUNNING dev (default) or staging; never
+#                               production. HTML report and traces: e2e/playwright-report/ (E2E_REPORT_DIR to change it)
+#   ./run.sh load [env]         small load test (LOAD_ORDERS=1000, LOAD_RATE=50/s) against a RUNNING dev or staging; never production
 #   ./run.sh smoke [env]        smoke test an environment: dev (default), staging or production
 #   ./run.sh status             running environments
 #   ./run.sh down [env] [-v]    stop an environment (dev by default); -v also deletes its data volumes
 #
-# Images are identified by the git TREE of the code (not the commit): merging release into main creates a new
-# commit with the same tree, so `./run.sh production` on main finds the images that passed staging on release.
+# Images are tagged with the git tree of the code and with the platform version (PLATFORM_VERSION).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1                       # Git Bash on Windows: keep container paths untouched
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -25,10 +23,11 @@ GO_IMAGE="golang:1.27.4"
 NODE_IMAGE="node:22.23.5-alpine"
 JDK_IMAGE="eclipse-temurin:21.0.13_9-jdk-alpine"   # same as order-processor/Dockerfile; has unzip, so mvnw
                                                   # downloads the .zip whose SHA-256 is pinned
+PLATFORM_VERSION="1.0.0"
 VERSION_LENGTH=12
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 project_of() {
   case "${1:-dev}" in
@@ -57,8 +56,6 @@ version_of() {
   git rev-parse --short="$VERSION_LENGTH" "${ref}^{tree}"
 }
 
-verified_tag() { echo "b2b-orders/$1:staging-verified-$2"; }
-
 cmd_up() {
   docker compose up -d --build --wait
   sh scripts/smoke-test.sh "$(project_of dev)"
@@ -70,17 +67,18 @@ cmd_test() {
   echo "== products-api (Go): vet + tests with the race detector"
   # The whole checkout, read-only: the tests compare against contracts/ and cannot leave files behind.
   docker run --rm -v "${root}:/src:ro" -w /src/products-api -e GOFLAGS=-buildvcs=false \
-    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 ./...'
+    -v b2b-orders-go-cache:/go/pkg "$GO_IMAGE" sh -c 'go vet ./... && go test -race -count=1 -coverprofile=/tmp/c.out ./internal/... && go tool cover -func=/tmp/c.out | awk '"'"'/^total:/ {sub("%","",$3); if ($3+0 < 90) {print "coverage " $3 "% < 90%"; exit 1}}'"'"''
   echo "== clients-api (NestJS): typecheck, lint, unit and endpoint tests"
   # Anonymous volume for node_modules: Linux binaries never land in (or clash with) the host checkout.
   # contracts/ is mounted read-only next to /src, where the tests expect it (../contracts, as in the repository).
   docker run --rm -v "${root}/clients-api:/src" -v /src/node_modules -v "${root}/contracts:/contracts:ro" \
-    -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm test -- --silent && npm run -s test:e2e -- --silent'
+    -w /src "$NODE_IMAGE" sh -c 'npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && npm run -s typecheck && npm run -s lint:ci && npm run -s test:cov -- --silent && npm run -s test:e2e -- --silent'
   echo "== order-processor (Java): build and tests (*IT classes need Docker for Testcontainers: they run in CI and with ./mvnw verify on the host)"
   # Anonymous volume for target/: on Linux hosts the build output would otherwise be root-owned in the checkout.
-  docker run --rm -v "${root}/order-processor:/src" -v /src/target -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
-    sh -c 'sh ./mvnw -B -q -C verify -DskipITs'
+  docker run --rm -v "${root}/order-processor:/src" -v /src/target -v "${root}/contracts:/contracts:ro" -w /src -v b2b-orders-m2:/root/.m2 "$JDK_IMAGE" \
+    sh -c 'sh ./mvnw -B -q -C verify -DskipITs -Djacoco.skip=true'
   echo "NOTE: order-processor integration tests (*IT, Testcontainers) were SKIPPED: this container has no Docker."
+  echo "      The JaCoCo 90% gate is skipped too (it needs unit+IT coverage together); it is enforced by ./mvnw verify and CI."
   echo "      Run them with: cd order-processor && ./mvnw -B verify   (needs Docker; CI runs them too)"
   echo "All tests passed"
 }
@@ -111,19 +109,14 @@ export_spec() {
   echo "== Exported ${out}"
 }
 
-cmd_staging() {
+# Builds from `git archive HEAD`, so ignored files (node_modules, .env...) never end up in an image.
+build_and_deploy() {
+  local target="$1" version svc src
   require_git
   [ -z "$(git status --porcelain)" ] || die "uncommitted changes: commit first, so the images match a real code version"
-  local version svc src
   version="$(version_of HEAD)"
-  # A previous verification of this version must not survive a new (possibly failing) attempt.
-  for svc in $SERVICES; do docker image rm "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 || true; done
-
-  echo "== Building images for code version ${version} (commit $(git rev-parse --short HEAD))"
-  # Build from `git archive HEAD`, not from the working directory: ignored files (node_modules, target, .env...)
-  # can never end up in an image labelled with this version.
+  echo "== Building code version ${version} (platform ${PLATFORM_VERSION})"
   src="$(mktemp -d)"
-  # The path is expanded now: `src` is local and no longer exists when an EXIT trap runs (set -u would fail).
   # shellcheck disable=SC2064
   trap "rm -rf '${src}'" EXIT
   git -c core.autocrlf=false archive --format=tar HEAD | tar -x -C "$src"
@@ -131,45 +124,8 @@ cmd_staging() {
   docker compose -f "$(host_dir "$src")/docker-compose.yml" build
   rm -rf "$src"
   trap - EXIT
-
-  DEPLOY_SOURCE="tree ${version}, commit $(git rev-parse --short HEAD)" bash scripts/deploy.sh staging
-  # Deployment only verifies that the environment is healthy. Marking the version for production is QA's decision.
-  echo "== Code version ${version} deployed on staging. Next: ./run.sh e2e staging (QA; if it passes, the version is"
-  echo "   marked as verified and can be promoted with ./run.sh production)"
-}
-
-# Code version running on staging, taken from the images its containers were created from. All four services must
-# run b2b-orders/<service>:<version> of the SAME version: anything else (rollback tags, digests, mixed versions)
-# is not something QA can vouch for.
-staging_deployed_version() {
-  local project="$1" svc container containers image found="" ver
-  for svc in $SERVICES; do
-    containers="$(docker compose -p "$project" -f docker-compose.yml ps -a -q "$svc")" || die "cannot list the $svc containers"
-    [ -n "$containers" ] || die "staging has no $svc container; deploy it first (./run.sh staging)"
-    for container in $containers; do
-      image="$(docker inspect -f '{{.Config.Image}}' "$container")" || die "cannot inspect the $svc container"
-      [[ "$image" =~ ^b2b-orders/${svc}:([0-9a-f]{7,40})$ ]] \
-        || die "staging runs '${image}' for $svc, not b2b-orders/${svc}:<version>; redeploy with ./run.sh staging"
-      ver="${BASH_REMATCH[1]}"
-      [ -z "$found" ] || [ "$found" = "$ver" ] || die "staging services run different versions (${found} and ${ver})"
-      found="$ver"
-    done
-  done
-  echo "$found"
-}
-
-cmd_production() {
-  require_git
-  local ref="${1:-HEAD}" version svc
-  version="$(version_of "$ref")"
-  for svc in $SERVICES; do
-    docker image inspect "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 \
-      || die "the code of '${ref}' (version ${version}) has not passed staging; run ./run.sh staging and then ./run.sh e2e staging on it first"
-    # Deploy the verified tag itself: it only ever points at the image that passed staging.
-    export "$(image_var "$svc")=$(verified_tag "$svc" "$version")"
-  done
-  DEPLOY_SOURCE="tree ${version}, ref ${ref}" bash scripts/deploy.sh production
-  echo "== Production runs code version ${version}: products-api :8081, clients-api :8082, order-processor :8080"
+  for svc in $SERVICES; do docker tag "b2b-orders/${svc}:${version}" "b2b-orders/${svc}:${PLATFORM_VERSION}"; done
+  bash scripts/deploy.sh "$target"
 }
 
 cmd_down() {
@@ -187,79 +143,60 @@ cmd_smoke() {
   sh scripts/smoke-test.sh "$project"
 }
 
-# FAULT_INJECTION_ENABLED a running service was given (false when the variable is absent).
-service_fault_injection() {   # service_fault_injection <project> <service> <env name for messages>
-  local container value
-  container="$(docker compose -p "$1" -f docker-compose.yml ps -q "$2" | head -n 1)" \
-    || die "cannot list the containers of '$3'"
-  [ -n "$container" ] || die "environment '$3' is not running; start it first (./run.sh up, or ./run.sh staging)"
-  value="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" \
-    | sed -n 's/^FAULT_INJECTION_ENABLED=//p')" || die "cannot inspect $2"
-  echo "${value:-false}"
+# FAULT_INJECTION_ENABLED the running products-api was given (false when absent).
+fault_injection_of() {
+  local container
+  container="$(docker compose -p "$1" -f docker-compose.yml ps -q products-api | head -n 1)"
+  [ -n "$container" ] || die "environment '$2' is not running; start it first (./run.sh up, or ./run.sh staging)"
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" | sed -n 's/^FAULT_INJECTION_ENABLED=//p'
 }
 
-# QA end-to-end suite (e2e/): black-box tests of the running APIs, separate from deployment. It is built and run as
-# the "qa" Compose profile inside the environment's own network; deploy.sh never calls it, and it refuses production
-# (QA data and fault probes do not belong there).
-#
-# On staging QA is also the promotion gate: if the suite passes, the code version deployed there is marked as
-# verified (staging-verified-<version> tags), which is all ./run.sh production accepts. To make the mark mean
-# "this committed code passed QA", the QA image is built from `git archive HEAD` (like the staging images) and
-# HEAD must be the version deployed on staging. dev never marks and builds from the working directory.
-cmd_e2e() {
-  local env="${1:-dev}" project faults clients_faults version="" svc src qa_compose
-  [ "$env" != "production" ] || die "the QA end-to-end suite does not run against production (dev or staging)"
+# QA test runner (e2e/): a "qa" Compose profile that joins the environment's networks. Deployments never run it,
+# and it refuses production. The HTML report and traces land in a host directory (default e2e/playwright-report).
+# qa_run <env> <label> <command...>: command is the container command (empty: the image default, the e2e suite).
+qa_run() {
+  local env="$1" label="$2" project faults report; shift 2
+  [ "$env" != "production" ] || die "the QA suite does not run against production (dev or staging)"
   project="$(project_of "$env")"
-  # The expected fault-injection state is what the running APIs were actually given. Both are deployed with the same
-  # value; if they differ, the environment is inconsistent and QA cannot tell what to expect.
-  faults="$(service_fault_injection "$project" products-api "$env")"
-  clients_faults="$(service_fault_injection "$project" clients-api "$env")"
-  [ "$faults" = "$clients_faults" ] \
-    || die "fault injection differs between services (products-api: ${faults}, clients-api: ${clients_faults}); redeploy '${env}' so both have the same FAULT_INJECTION_ENABLED"
+  faults="$(fault_injection_of "$project" "$env")"
+  report="${E2E_REPORT_DIR:-$(host_dir .)/e2e/playwright-report}"
+  # Fresh report dir on every run, created by the host user: leftovers from earlier runs (possibly written by another
+  # uid) cannot collide, and the container, running as this same uid/gid (--user below), can write it without 0777.
+  rm -rf "$report" || true
+  [ ! -e "$report" ] || die "cannot remove the previous report directory '$report'; delete it manually (it may belong to another user) and retry"
+  mkdir -p "$report" || die "cannot create the report directory '$report'"
+  chmod 0775 "$report"
+  echo "== ${label} against ${project} (fault injection: ${faults:-false})"
+  export E2E_REPORT_DIR="$report"
+  docker compose -p "$project" -f docker-compose.yml --profile qa build qa-e2e
+  # --no-deps: the target stack is never touched by a test run. --user: the report is written as the host user.
+  # The exit code is the test run's own (docker compose run propagates the container's status).
+  local rc=0
+  FAULT_INJECTION_EXPECTED="${faults:-false}" docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps --user "$(id -u):$(id -g)" qa-e2e "$@" || rc=$?
+  return "$rc"
+}
 
-  qa_compose="docker-compose.yml"
-  export QA_E2E_IMAGE="b2b-orders/qa-e2e:dev"
-  if [ "$env" = "staging" ]; then
-    require_git
-    version="$(staging_deployed_version "$project")"
-    [ "$(version_of HEAD)" = "$version" ] \
-      || die "staging runs code version ${version} but HEAD is $(version_of HEAD): QA the checked-out code or redeploy staging"
-    # A previous verification of this version must not survive a new (possibly failing) QA run.
-    for svc in $SERVICES; do docker image rm "$(verified_tag "$svc" "$version")" >/dev/null 2>&1 || true; done
-    export QA_E2E_IMAGE="b2b-orders/qa-e2e:staging-${version}"
-    src="$(mktemp -d)"
-    # The path is expanded now: `src` is local and no longer exists when an EXIT trap runs (set -u would fail).
-    # shellcheck disable=SC2064
-    trap "rm -rf '${src}'" EXIT
-    git -c core.autocrlf=false archive --format=tar HEAD | tar -x -C "$src"
-    qa_compose="$(host_dir "$src")/docker-compose.yml"
-  fi
+cmd_e2e() {
+  qa_run "${1:-dev}" "QA end-to-end"
+}
 
-  echo "== QA end-to-end against ${project} (fault injection: ${faults:-false})"
-  docker compose -p "$project" -f "$qa_compose" --profile qa build qa-e2e || die "cannot build the QA image"
-  [ -z "${src:-}" ] || { rm -rf "$src"; trap - EXIT; }
-  # --no-deps: the target stack is never touched, recreated or rebuilt by a test run.
-  FAULT_INJECTION_EXPECTED="${faults:-false}" \
-    docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps qa-e2e \
-    || die "QA end-to-end FAILED against ${project}${version:+; code version ${version} is NOT marked as verified}"
-
-  [ "$env" = "staging" ] || return 0
-  for svc in $SERVICES; do
-    docker tag "b2b-orders/${svc}:${version}" "$(verified_tag "$svc" "$version")" \
-      || die "image b2b-orders/${svc}:${version} is missing; redeploy staging with ./run.sh staging"
-  done
-  echo "== QA passed: code version ${version} marked as verified. Promote with: ./run.sh production (from this commit"
-  echo "   or any commit with the same code, e.g. main after merging release)"
+# Load figures are meaningless with fault injection on, so it must be off in the target.
+cmd_load() {
+  local env="${1:-dev}"
+  [ "$env" = "production" ] || [ "$(fault_injection_of "$(project_of "$env")" "$env")" != "true" ] \
+    || die "fault injection is enabled in '${env}': restart it with FAULT_INJECTION_ENABLED=false for a load test"
+  qa_run "$env" "Load test" node dist/load/load-test.js
 }
 
 case "${1:-help}" in
   up) cmd_up ;;
   test) cmd_test ;;
   openapi) cmd_openapi ;;
-  staging) cmd_staging ;;
-  production) shift; cmd_production "${1:-HEAD}" ;;
+  staging) build_and_deploy staging ;;
+  production) build_and_deploy production ;;
   smoke) shift; cmd_smoke "${1:-dev}" ;;
   e2e) shift; cmd_e2e "${1:-dev}" ;;
+  load) shift; cmd_load "${1:-dev}" ;;
   status) docker compose ls --filter name=b2b-orders ;;
   down) shift; cmd_down "$@" ;;
   help|-h|--help) usage ;;

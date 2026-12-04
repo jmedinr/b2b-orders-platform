@@ -10,14 +10,13 @@ import org.slf4j.LoggerFactory;
 public final class DecisionLogger implements DecisionObserver {
 
     private static final Logger LOG = LoggerFactory.getLogger(DecisionLogger.class);
-    private static final String DECIDED = "DECIDED";
 
     @Override
     public void decided(ProcessedOrder processed) {
         if (processed.decision() instanceof Decision.TechnicalFailure failure) {
-            EventLog.warn(LOG, DECIDED, "decision status={} category={}", processed.status(), failure.category());
+            EventLog.warn(LOG, LogEvents.DECIDED, "decision status={} category={}", processed.status(), failure.category());
             return;
         }
-        EventLog.info(LOG, DECIDED, "decision status={}", processed.status());
+        EventLog.info(LOG, LogEvents.DECIDED, "decision status={}", processed.status());
     }
 }

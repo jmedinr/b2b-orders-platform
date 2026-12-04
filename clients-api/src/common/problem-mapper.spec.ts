@@ -1,10 +1,13 @@
 import {
+  BadGatewayException,
   BadRequestException,
   NotFoundException,
+  HttpException,
+  HttpStatus,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { toProblemDraft } from './problem-mapper';
-import { InvalidParameterError, RateLimitedError } from './problem';
+import { InvalidParameterError, RateLimitedError } from './errors';
 
 describe('toProblemDraft', () => {
   it('maps InvalidParameterError to INVALID_PARAMETER keeping its detail', () => {
@@ -66,6 +69,24 @@ describe('toProblemDraft', () => {
       title: 'Not Found',
     });
     expect(draft.detail).not.toContain('/x');
+  });
+
+  it('maps an HTTP 429 to RATE_LIMITED without its message', () => {
+    expect(
+      toProblemDraft(
+        new HttpException('slow down', HttpStatus.TOO_MANY_REQUESTS),
+      ),
+    ).toEqual({
+      code: 'RATE_LIMITED',
+      detail: 'Too many requests, retry later',
+    });
+  });
+
+  it('maps any other 5xx to INTERNAL_ERROR without its message', () => {
+    expect(toProblemDraft(new BadGatewayException('upstream x'))).toEqual({
+      code: 'INTERNAL_ERROR',
+      detail: 'An unexpected error occurred',
+    });
   });
 
   it('maps 503 to SERVICE_UNAVAILABLE with a generic detail', () => {

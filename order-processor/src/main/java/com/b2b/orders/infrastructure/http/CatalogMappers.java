@@ -4,8 +4,8 @@ import static com.b2b.orders.infrastructure.http.ApiContract.CLIENT_NOT_FOUND;
 import static com.b2b.orders.infrastructure.http.ApiContract.PRODUCT_NOT_AVAILABLE_IN_MARKET;
 import static com.b2b.orders.infrastructure.http.ApiContract.PRODUCT_NOT_FOUND;
 
-import com.b2b.orders.domain.failure.ExternalDefinitiveException;
-import com.b2b.orders.domain.failure.ExternalTarget;
+import com.b2b.orders.application.port.out.ExternalDefinitiveException;
+import com.b2b.orders.application.port.out.ExternalTarget;
 import com.b2b.orders.domain.model.Client;
 import com.b2b.orders.domain.model.ClientStatus;
 import com.b2b.orders.domain.model.Market;

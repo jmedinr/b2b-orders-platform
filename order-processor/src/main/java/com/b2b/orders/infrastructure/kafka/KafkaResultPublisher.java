@@ -4,6 +4,7 @@ import com.b2b.orders.application.port.out.ResultPublisherPort;
 import com.b2b.orders.domain.event.OrderResultEvent;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.StreamWriteFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -40,7 +41,7 @@ public class KafkaResultPublisher implements ResultPublisherPort {
         ProducerRecord<String, byte[]> record =
                 new ProducerRecord<>(properties.processedTopic(), event.orderId(), serialize(event));
         KafkaSend.confirmed(template, record, properties.sendTimeout());
-        EventLog.info(LOG, "PUBLISHED", "result published status={} outputEventId={}", event.status(), event.eventId());
+        EventLog.info(LOG, LogEvents.PUBLISHED, "result published status={} outputEventId={}", event.status(), event.eventId());
     }
 
     static byte[] serialize(OrderResultEvent event) {
@@ -62,9 +63,9 @@ public class KafkaResultPublisher implements ResultPublisherPort {
                 event.status().name(),
                 event.market().name(),
                 event.currency().name(),
-                event.totals().map(t -> new OrderProcessedMessage.Totals(t.grossSubtotal(), t.discount(),
+                event.totals().map(t -> new OrderProcessedTotals(t.grossSubtotal(), t.discount(),
                         t.netSubtotal(), t.tax(), t.grandTotal())).orElse(null),
-                event.reason().map(r -> new OrderProcessedMessage.Reason(r.code().name(), r.detail(), r.productIds()))
+                event.reason().map(r -> new OrderProcessedReason(r.code().name(), r.detail(), r.productIds()))
                         .orElse(null));
     }
 }

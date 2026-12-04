@@ -3,9 +3,6 @@ package com.b2b.orders.infrastructure.kafka;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.b2b.orders.application.port.out.TransientInfrastructureException;
-import com.mongodb.MongoSocketException;
-import com.mongodb.MongoTimeoutException;
-import com.mongodb.ServerAddress;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.common.errors.NetworkException;
@@ -18,9 +15,7 @@ import org.junit.jupiter.api.Test;
 class InfrastructureFailureTest {
 
     @Test
-    void should_treat_mongodb_and_kafka_outages_as_transient() {
-        assertThat(InfrastructureFailure.isTransient(new MongoTimeoutException("no primary"))).isTrue();
-        assertThat(InfrastructureFailure.isTransient(new MongoSocketException("reset", new ServerAddress()))).isTrue();
+    void should_treat_kafka_outages_as_transient() {
         assertThat(InfrastructureFailure.isTransient(new NetworkException("down"))).isTrue();
         assertThat(InfrastructureFailure.isTransient(new org.apache.kafka.common.errors.TimeoutException("slow"))).isTrue();
         assertThat(InfrastructureFailure.isTransient(new TimeoutException("send().get"))).isTrue();

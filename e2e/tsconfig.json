@@ -4,7 +4,7 @@
     "moduleResolution": "node10",
     "target": "ES2023",
     "lib": ["ES2023"],
-    "types": ["node", "jest"],
+    "types": ["node"],
     "esModuleInterop": true,
     "isolatedModules": true,
     "skipLibCheck": true,
@@ -20,5 +20,5 @@
     "noUnusedParameters": true,
     "useUnknownInCatchVariables": true
   },
-  "include": ["src"]
+  "include": ["src", "playwright.config.ts"]
 }

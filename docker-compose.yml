@@ -21,7 +21,8 @@ x-hardening: &hardening
       max-file: "3"
 
 networks:
-  data:   # Kafka, MongoDB and their only client (order-processor)
+  data:   # Kafka, MongoDB and their only client (order-processor); no egress
+    internal: true
   apps:   # internal HTTP APIs and their only client (order-processor)
 
 services:
@@ -91,7 +92,12 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-    pids_limit: 128
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"       # each Kafka CLI call starts a JVM: at 0.5 CPU the one-shot job outlived the dependants' wait
+          memory: 512m
+          pids: 128
     logging:
       driver: json-file
       options:
@@ -148,6 +154,8 @@ services:
       SHUTDOWN_TIMEOUT: 10s
       # Special product ids that simulate failures (RF-27). Off unless started with FAULT_INJECTION_ENABLED=true.
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+      # Per-instance request limit (requests per second, burst included); above it the API answers 429 RATE_LIMITED.
+      RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-200}
     ports:
       - "127.0.0.1:${PRODUCTS_API_HOST_PORT:-28081}:8081"
     read_only: true
@@ -179,6 +187,8 @@ services:
       SHUTDOWN_TIMEOUT: 10s
       # Special client ids that simulate failures (RF-27). Off unless started with FAULT_INJECTION_ENABLED=true.
       FAULT_INJECTION_ENABLED: ${FAULT_INJECTION_ENABLED:-false}
+      # Per-instance request limit (requests per second, burst included); above it the API answers 429 RATE_LIMITED.
+      RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-200}
     ports:
       - "127.0.0.1:${CLIENTS_API_HOST_PORT:-28082}:8082"
     read_only: true
@@ -215,6 +225,9 @@ services:
       MONGODB_URI: mongodb://mongodb:27017/?replicaSet=rs0
       CLIENTS_API_URL: http://clients-api:8082
       PRODUCTS_API_URL: http://products-api:8081
+      # Product cache: TTL (0s disables; a changed product is stale for at most one TTL) and max entries.
+      PRODUCT_CACHE_TTL: ${PRODUCT_CACHE_TTL:-60s}
+      PRODUCT_CACHE_MAX_SIZE: ${PRODUCT_CACHE_MAX_SIZE:-10000}
     ports:
       - "127.0.0.1:${ORDER_PROCESSOR_HOST_PORT:-28080}:8080"
     # The service needs all four at start-up (topics, replica set primary, both APIs).
@@ -246,26 +259,37 @@ services:
           memory: 512m
           pids: 256            # fork-bomb guard
 
-  # QA end-to-end suite (./run.sh e2e): a test-runner container, NOT an environment; it runs against dev or staging. Only under the "qa" profile: `docker compose up` and deployments never
-  # start it (deploy.sh clears COMPOSE_PROFILES and refuses if it is in the model). It is a one-shot test run
-  # against the running APIs. pull_policy never: the image is always a local build, never a registry image that
-  # happens to share the name.
+  # QA test runner (./run.sh e2e / ./run.sh load): NOT an environment; it runs against dev or staging. Only under the
+  # "qa" profile: `docker compose up` and deployments never start it (deploy.sh clears COMPOSE_PROFILES and refuses
+  # (exit 2) if qa-e2e is listed by `compose config --services` without the profile). pull_policy never: the image is always a local build, never a registry image that happens
+  # to share the name.
+  # RS-10 exception, only for this container: it joins the data network (it publishes to and reads from Kafka for the
+  # order-flow tests) and the apps network (the APIs and order-processor). It is never deployed to production.
   qa-e2e:
     profiles: ["qa"]
     build:
-      context: .                      # repository root: the image embeds contracts/openapi (see .dockerignore)
+      context: .                      # repository root: the image embeds the contracts (see .dockerignore)
       dockerfile: e2e/Dockerfile
     image: ${QA_E2E_IMAGE:-b2b-orders/qa-e2e:${APP_VERSION:-dev}}
     pull_policy: never
-    networks: [apps]
+    networks: [apps, data]
     environment:
       PRODUCTS_API_URL: http://products-api:8081
       CLIENTS_API_URL: http://clients-api:8082
+      ORDER_PROCESSOR_URL: http://order-processor:8080
+      KAFKA_BOOTSTRAP: kafka:9092
       FAULT_INJECTION_EXPECTED: ${FAULT_INJECTION_EXPECTED:-false}
+      LOAD_ORDERS: ${LOAD_ORDERS:-1000}
+      LOAD_RATE: ${LOAD_RATE:-50}
+      LOAD_TIMEOUT_S: ${LOAD_TIMEOUT_S:-120}
+      HOME: /tmp                # run.sh runs the container with the host uid, which has no home directory
+    volumes:
+      # HTML report and traces (uploaded by CI when the run fails). Set by run.sh; a directory of the checkout.
+      - ${E2E_REPORT_DIR:-./e2e/playwright-report}:/report
     restart: "no"
     read_only: true
     tmpfs:
-      # ts-jest transform cache. Size-capped and non-executable: the rest of the filesystem stays read-only.
+      # Playwright's transform cache. Size-capped and non-executable: the rest of the filesystem stays read-only.
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     security_opt:
       - no-new-privileges:true
@@ -278,8 +302,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.5"
-          memory: 256m
+          cpus: "1.0"
+          memory: 512m
           pids: 256            # fork-bomb guard
 
 volumes:

@@ -7,12 +7,6 @@ import (
 	"log/slog"
 )
 
-const (
-	timestampKey = "timestamp"
-	messageKey   = "message"
-	serviceKey   = "service"
-)
-
 // New returns a JSON logger writing to w with the platform field names and the service name on every line.
 func New(w io.Writer, service string) *slog.Logger {
 	handler := slog.NewJSONHandler(w, &slog.HandlerOptions{ReplaceAttr: renameStandardKeys})

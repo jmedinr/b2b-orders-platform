@@ -9,8 +9,8 @@ import com.b2b.orders.domain.model.Order;
 public interface OrderEnrichmentPort {
 
     /**
-     * @throws com.b2b.orders.domain.failure.ExternalTransientException retries or the budget were exhausted
-     * @throws com.b2b.orders.domain.failure.ExternalDefinitiveException any call gave an unusable answer
+     * @throws com.b2b.orders.application.port.out.ExternalTransientException retries or the budget were exhausted
+     * @throws com.b2b.orders.application.port.out.ExternalDefinitiveException any call gave an unusable answer
      */
     Enrichment enrich(Order order);
 }

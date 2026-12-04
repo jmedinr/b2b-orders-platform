@@ -6,10 +6,11 @@ import static com.b2b.orders.infrastructure.persistence.ResultFixtures.rejected;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.b2b.orders.application.port.out.FailureSaveOutcome;
+import com.b2b.orders.application.port.out.OrderRepositoryPort;
+import com.b2b.orders.application.support.OrderRepositoryContract;
 import com.b2b.orders.application.port.out.SaveOutcome;
 import com.b2b.orders.domain.model.ProcessedOrder;
 import com.b2b.orders.domain.model.PublicationState;
-import com.b2b.orders.infrastructure.observability.MdcKeys;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
@@ -30,14 +31,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.MDC;
 import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** RF-10, RF-13..17, RNF-05, RS-12: the conditional writes against a real replica set, with real concurrency. */
 @Testcontainers
-class MongoOrderRepositoryIT {
+class MongoOrderRepositoryIT extends OrderRepositoryContract {
 
     private static final Instant NOW = Instant.parse("2026-09-18T15:42:11.003Z");
 
@@ -58,6 +58,11 @@ class MongoOrderRepositoryIT {
     @AfterAll
     static void disconnect() {
         client.close();
+    }
+
+    @Override
+    protected OrderRepositoryPort port() {
+        return repository;
     }
 
     @BeforeEach
@@ -96,15 +101,7 @@ class MongoOrderRepositoryIT {
     @Test
     void should_store_the_annex_a_document_with_decimal128_money_and_a_pending_publication() {
         String orderId = id();
-        MDC.put(MdcKeys.CORRELATION_ID, "evt-1");
-        MDC.put(MdcKeys.TOPIC, "orders.created.v1");
-        MDC.put(MdcKeys.PARTITION, "1");
-        MDC.put(MdcKeys.OFFSET, "4521");
-        try {
-            assertThat(repository.save(approved(orderId, "evt-1", 1))).isInstanceOf(SaveOutcome.Saved.class);
-        } finally {
-            MDC.clear();
-        }
+        assertThat(repository.save(approved(orderId, "evt-1", 1))).isInstanceOf(SaveOutcome.Saved.class);
 
         Document stored = raw(orderId);
         assertThat(stored.getInteger("schemaVersion")).isEqualTo(1);
@@ -118,7 +115,7 @@ class MongoOrderRepositoryIT {
         assertThat(publication.getString("eventId")).isEqualTo("out-evt-1");
         assertThat(publication.get("payload", Document.class).getString("sourceEventId")).isEqualTo("evt-1");
         assertThat(stored.get("trace", Document.class)).containsEntry("partition", 1L).containsEntry("offset", 4521L)
-                .containsEntry("correlationId", "evt-1");
+                .containsEntry("correlationId", "evt-1").containsEntry("topic", "orders.created.v1");
         assertThat(stored.get("lastTechnicalFailure")).isNull();
     }
 
@@ -258,34 +255,12 @@ class MongoOrderRepositoryIT {
     }
 
     @Test
-    void should_classify_a_failure_that_is_stale_or_conflicting() {
-        String orderId = id();
-        repository.save(approved(orderId, "evt-2", 2));
-
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-1", 1)))
-                .isInstanceOf(FailureSaveOutcome.Stale.class);
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-other", 2)))
-                .isInstanceOf(FailureSaveOutcome.VersionConflict.class);
-    }
-
-    @Test
-    void should_replace_an_older_failure_with_a_newer_one() {
-        String orderId = id();
-        repository.saveTechnicalFailure(failure(orderId, "evt-1", 1));
-
-        assertThat(repository.saveTechnicalFailure(failure(orderId, "evt-2", 2)))
-                .isInstanceOf(FailureSaveOutcome.Saved.class);
-        assertThat(raw(orderId).getString("eventId")).isEqualTo("evt-2");
-    }
-
-    @Test
-    void should_create_the_annex_a_indexes_idempotently() {
+    void should_create_only_the_indexes_a_query_uses_idempotently() {
         OrderIndexes.ensure(orders);
         OrderIndexes.ensure(orders);
 
         List<Document> indexes = orders.listIndexes().into(new ArrayList<>());
         assertThat(indexes).extracting(index -> index.getString("name")).containsExactlyInAnyOrder("_id_",
-                "eventId_1", "status_1_processedAt_-1", "client.clientId_1_processedAt_-1",
                 "publication.status_1_processedAt_1");
         assertThat(indexes.stream().filter(i -> i.getString("name").startsWith("publication"))
                 .findFirst().orElseThrow().get("partialFilterExpression", Document.class))

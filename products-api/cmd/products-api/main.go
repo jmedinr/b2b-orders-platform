@@ -18,27 +18,12 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/config"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/httpapi"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/logging"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/product"
 	"github.com/jmedinr/b2b-orders-platform/products-api/internal/storage/memory"
-)
-
-const (
-	serviceName = "products-api"
-
-	readHeaderTimeout  = 2 * time.Second
-	readTimeout        = 5 * time.Second
-	writeTimeout       = 10 * time.Second
-	idleTimeout        = 60 * time.Second
-	maxHeaderBytes     = 16 << 10 // 16 KiB: GET-only API, no reason to accept the 1 MiB default
-	healthcheckTimeout = 2 * time.Second
-
-	healthcheckCommand = "healthcheck"
-	openapiCommand     = "openapi"
 )
 
 func main() {
@@ -82,7 +67,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		logger.Info("server started", slog.Int("port", cfg.Port))
+		logger.Info("server started", slog.String("version", version), slog.Int("port", cfg.Port))
 		serverErr <- server.ListenAndServe()
 	}()
 
@@ -107,7 +92,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 }
 
 func newHandler(cfg config.Config, logger *slog.Logger) http.Handler {
-	var opts []httpapi.Option
+	opts := []httpapi.Option{httpapi.WithRateLimit(cfg.RatePerSecond)}
 	if cfg.FaultInjection {
 		logger.Warn("fault injection enabled: special product ids simulate failures (never in production)")
 		opts = append(opts, httpapi.WithFaultInjection())

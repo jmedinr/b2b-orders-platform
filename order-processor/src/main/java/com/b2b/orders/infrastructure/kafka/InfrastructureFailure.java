@@ -1,11 +1,6 @@
 package com.b2b.orders.infrastructure.kafka;
 
 import com.b2b.orders.application.port.out.TransientInfrastructureException;
-import com.mongodb.MongoConnectionPoolClearedException;
-import com.mongodb.MongoNotPrimaryException;
-import com.mongodb.MongoSocketException;
-import com.mongodb.MongoTimeoutException;
-import com.mongodb.MongoWriteConcernException;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.common.errors.RetriableException;
@@ -18,13 +13,7 @@ import org.apache.kafka.common.errors.RetriableException;
  */
 final class InfrastructureFailure {
 
-    private static final int MAX_CAUSE_DEPTH = 10;
     private static final List<Class<? extends Throwable>> TRANSIENT = List.of(
-            MongoTimeoutException.class,
-            MongoSocketException.class,
-            MongoNotPrimaryException.class,
-            MongoWriteConcernException.class,
-            MongoConnectionPoolClearedException.class,
             RetriableException.class,
             TimeoutException.class,
             TransientInfrastructureException.class);
@@ -33,7 +22,7 @@ final class InfrastructureFailure {
 
     static boolean isTransient(Throwable failure) {
         Throwable current = failure;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+        for (int depth = 0; current != null && depth < KafkaConstants.MAX_CAUSE_DEPTH; depth++) {
             Throwable candidate = current;
             if (TRANSIENT.stream().anyMatch(type -> type.isInstance(candidate))) {
                 return true;
