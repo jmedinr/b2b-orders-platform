@@ -489,6 +489,46 @@ instancia, no por cliente. `order-processor` trata el 429 como transitorio.
   compatibles (campo opcional, endpoint nuevo) no cambian de versión. Los incompatibles abren una versión nueva en
   paralelo. Reglas en [contracts/README.md](contracts/README.md#evolución-y-versionado).
 
+## Funcionalidades opcionales (PDF §18)
+
+Se abordaron después de cerrar el alcance obligatorio.
+
+| Opcional | Estado | Evidencia o motivo |
+|---|---|---|
+| Caché de productos con expiración explícita | ✅ | Caffeine, TTL 60 s y 10 000 entradas ([Caché](#caché)) |
+| Métricas reales con Actuator/Micrometer | ✅ | `/prometheus`, gauge de pendientes y alertas probadas con `promtool` ([Observabilidad](#observabilidad)) |
+| Contract tests | ✅ | Deriva de la OpenAPI y `oasdiff` en CI; respuestas de las APIs y evento `orders.processed.v1` validados contra `contracts/` ([Pruebas](#pruebas)) |
+| Prueba de carga pequeña y análisis | ✅ | 1000 pedidos a 50/s en staging ([docs/load-test.md](docs/load-test.md)) |
+| Estrategia de outbox | ✅ sin *relay* | El documento del pedido es la outbox ([ADR-002](docs/adr/002-persistence-publication-consistency.md)). La reentrega del mismo evento republica un `PENDING`; un *relay* que republique `PENDING` antiguos queda como mejora, y mientras tanto el gauge y la alerta lo hacen visible |
+| Cancelación y *backpressure* | 🟡 parcial | Presupuesto de 10 s por pedido que cancela las llamadas pendientes; semáforo de 8 llamadas; la partición se detiene si MongoDB o Kafka no responden; `429` con `Retry-After` en las APIs. No hay pausa explícita del consumidor ([Resiliencia](#resiliencia)) |
+| Schema registry | ⚪ descartado | Con un productor y dos eventos bastan los JSON Schema versionados en `contracts/` y validados en CI. Merece la pena con muchos productores o evolución frecuente de esquemas |
+| Extensión Flutter | ⚪ no implementada | Ver abajo. El endpoint que la habilita, `GET /orders/{orderId}`, sí está implementado |
+
+### Extensión Flutter: por qué no y cómo se haría
+
+**Por qué no.** El tiempo se dedicó a las reglas de negocio, la idempotencia y las pruebas de fallos, que son lo que la
+guía evalúa primero. La guía también advierte que una extensión superficial no suma más que una explicación sólida de
+sus límites. Se dejó lista la parte de servidor: `GET /orders/{orderId}` devuelve el resultado persistido, con contrato
+en `contracts/openapi/order-processor.yaml` y errores RFC 9457 (`INVALID_ORDER_ID` 400, `ORDER_NOT_FOUND` 404,
+`SERVICE_UNAVAILABLE` 503).
+
+**Diseño previsto**, cubriendo lo que la guía evalúa:
+
+- **Capas.** `data` (cliente HTTP y DTOs que reflejan el contrato), `application` (caso de uso "consultar pedido" y
+  mapeo a un modelo de presentación) y `ui` (pantalla de búsqueda y detalle). La UI no conoce los DTOs.
+- **Estado.** Un estado sellado `Idle | Loading | Empty | Success(order) | Failure(error)`, gestionado con un
+  `ChangeNotifier` o un `Cubit`. `Empty` corresponde al `404 ORDER_NOT_FOUND`: el pedido no existe, no es un error.
+- **Búsquedas consecutivas.** Cada búsqueda lleva un identificador de petición; solo se aplica la respuesta de la última.
+  Una respuesta tardía de una búsqueda anterior se descarta. Antes de llamar se valida el `orderId` con el mismo patrón
+  del contrato.
+- **Errores y reintento.** `400` se muestra como entrada inválida sin reintento; `503`, timeout y error de red ofrecen
+  "Reintentar"; `500` muestra un mensaje genérico con el `correlationId` para soporte.
+- **Contrato.** Importes como texto decimal, nunca `double`; `REJECTED` muestra `reason.code` y los productos afectados;
+  `TECHNICAL_FAILURE` se presenta como "en revisión", no como rechazo.
+- **Pruebas.** Unitarias del caso de uso y del gestor de estado (incluida la respuesta tardía descartada) y de widget
+  para cada estado, con el cliente HTTP simulado.
+- **UI.** Material 3 básico: campo de búsqueda, indicador de carga, tarjeta de estado, tabla de líneas y totales.
+
 ## Limitaciones, pendientes y mejoras futuras
 
 **Pendiente de la entrega**
