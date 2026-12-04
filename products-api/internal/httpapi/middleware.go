@@ -5,22 +5,7 @@ import (
 	"crypto/rand"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"time"
-)
-
-const (
-	headerCorrelationID = "X-Correlation-Id"
-	headerOrderID       = "X-Order-Id"
-	headerRetryAfter    = "Retry-After"
-)
-
-// Accepted correlation and order ids: a safe charset and the lengths of the contract. Anything else is not
-// trusted (it would end up in logs): the correlation id is replaced by a generated one and the order id dropped.
-// These headers never cause an error response: the operation documents them but does not validate them.
-var (
-	correlationIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-	orderIDPattern       = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 )
 
 type contextKey int

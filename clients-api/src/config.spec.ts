@@ -6,6 +6,7 @@ describe('loadConfig', () => {
       port: 8082,
       shutdownTimeoutMs: 10_000,
       faultInjectionEnabled: false,
+      rateLimitPerSecond: 200,
     });
   });
 
@@ -14,6 +15,7 @@ describe('loadConfig', () => {
       port: 9000,
       shutdownTimeoutMs: 3_000,
       faultInjectionEnabled: false,
+      rateLimitPerSecond: 200,
     });
   });
 
@@ -22,6 +24,21 @@ describe('loadConfig', () => {
     (port) => {
       expect(() => loadConfig({ PORT: port })).toThrow(
         /PORT must be an integer/,
+      );
+    },
+  );
+
+  it('reads RATE_LIMIT_PER_SECOND from the environment', () => {
+    expect(loadConfig({ RATE_LIMIT_PER_SECOND: '50' }).rateLimitPerSecond).toBe(
+      50,
+    );
+  });
+
+  it.each(['0', '-1', 'fast', '1.5'])(
+    'rejects invalid RATE_LIMIT_PER_SECOND "%s"',
+    (value) => {
+      expect(() => loadConfig({ RATE_LIMIT_PER_SECOND: value })).toThrow(
+        /RATE_LIMIT_PER_SECOND must be a positive integer/,
       );
     },
   );

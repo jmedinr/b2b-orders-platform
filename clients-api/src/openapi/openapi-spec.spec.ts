@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { load } from 'js-yaml';
-import { generateSpecYaml, SPEC_HEADER } from './openapi-spec';
+import { generateSpecYaml } from './openapi-spec';
+import { SPEC_HEADER } from './openapi.constants';
 
 /** contracts/ sits next to clients-api in the repository (and next to /src in the test container). */
 const COMMITTED_SPEC = resolve(

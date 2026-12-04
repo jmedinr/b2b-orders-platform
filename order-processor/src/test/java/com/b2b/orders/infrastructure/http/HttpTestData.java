@@ -25,6 +25,13 @@ final class HttpTestData {
                 4096);
     }
 
+    /** Generous timeouts and a single attempt: for tests that assert concurrency, not resilience. */
+    static ExternalApiProperties patientSettings(String baseUrl) {
+        return new ExternalApiProperties(URI.create(baseUrl), URI.create(baseUrl), Duration.ofSeconds(5),
+                Duration.ofSeconds(5), 1, Duration.ofMillis(20), 3, Duration.ofMillis(300), Duration.ofSeconds(30), 8,
+                4096);
+    }
+
     static Order order(String... productIds) {
         List<OrderLine> lines = java.util.Arrays.stream(productIds)
                 .map(id -> new OrderLine(id, 2, new BigDecimal("10.00"))).toList();

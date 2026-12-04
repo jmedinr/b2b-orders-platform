@@ -87,3 +87,10 @@ func TestFaultsLeaveRealProductsAlone(t *testing.T) {
 		t.Fatalf("real product affected by fault injection: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestFaultsOnlyAnswerGET(t *testing.T) {
+	rec := serve(t, faultRouter(), httptest.NewRequest(http.MethodPost, "/products/"+FaultUnavailable, nil))
+	if rec.Code == http.StatusServiceUnavailable {
+		t.Fatalf("a POST must not trigger the fault, got %d", rec.Code)
+	}
+}

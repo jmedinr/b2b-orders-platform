@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Client, ClientNotFoundError } from './client';
+import { Client } from './client';
+import { ClientNotFoundError } from './client.errors';
 import { CLIENTS_REPOSITORY } from './clients.repository';
 // Type-only: an interface has no runtime value for decorator metadata (isolatedModules).
 import type { ClientsRepository } from './clients.repository';

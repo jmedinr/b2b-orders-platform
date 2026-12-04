@@ -1,0 +1,146 @@
+# Hand-written contract of order-processor's read API (springdoc was not added: it brings a heavy runtime dependency
+# tree for a single endpoint). OrderProcessorApiContractTest validates the real responses against these schemas, so
+# the file cannot drift from the code (ADR-003 spirit).
+openapi: 3.1.0
+info:
+  title: Order Processor API
+  version: 1.0.0
+  description: |
+    Read-only query of the stored result of an order. Owner: order-processor team. Internal API: it has no
+    authentication and must stay on the internal network. Errors are RFC 9457 problems (application/problem+json)
+    with a stable `code`; texts are generic and never echo request data.
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Liveness check
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [UP] }
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      summary: Stored result of one order
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          description: Order id, 1 to 64 characters of A-Z, a-z, 0-9, underscore or hyphen.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: X-Correlation-Id
+          in: header
+          required: false
+          description: Echoed in the problem body when it is a plain identifier; otherwise a new one is generated.
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        "200":
+          description: The current result of the order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400":
+          description: The order id does not match the pattern (code INVALID_ORDER_ID).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No result is stored for the order (code ORDER_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: The store is temporarily unavailable (code SERVICE_UNAVAILABLE). Retryable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "500":
+          description: Unexpected failure (code INTERNAL_ERROR).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [orderId, eventId, eventVersion, status, market, currency, lines, publicationStatus, processedAt]
+      properties:
+        orderId: { type: string }
+        eventId: { type: string, description: Id of the order event that produced this result. }
+        eventVersion: { type: integer, minimum: 1 }
+        status: { type: string, enum: [APPROVED, REJECTED, TECHNICAL_FAILURE] }
+        market: { type: string, enum: [MX, CO, PE] }
+        currency: { type: string }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/Line" }
+        totals:
+          description: Present only when status is APPROVED.
+          $ref: "#/components/schemas/Totals"
+        reason:
+          description: Present when status is REJECTED or TECHNICAL_FAILURE.
+          $ref: "#/components/schemas/Reason"
+        publicationStatus:
+          type: string
+          enum: [PENDING, PUBLISHED, NOT_REQUIRED]
+          description: Whether the result event was confirmed on orders.processed.v1.
+        processedAt: { type: string, format: date-time }
+    Line:
+      type: object
+      required: [productId, quantity, unitPrice]
+      description: Priced fields (everything after unitPrice) are present only when the order is APPROVED.
+      properties:
+        productId: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        unitPrice: { type: number }
+        sku: { type: string }
+        taxCategory: { type: string, enum: [STANDARD, REDUCED, EXEMPT] }
+        grossSubtotal: { type: number }
+        discountRate: { type: number }
+        discount: { type: number }
+        netSubtotal: { type: number }
+        taxRate: { type: number }
+        taxAmount: { type: number }
+        lineTotal: { type: number }
+    Totals:
+      type: object
+      required: [grossSubtotal, discount, netSubtotal, tax, grandTotal]
+      properties:
+        grossSubtotal: { type: number }
+        discount: { type: number }
+        netSubtotal: { type: number }
+        tax: { type: number }
+        grandTotal: { type: number }
+    Reason:
+      type: object
+      required: [code, detail]
+      properties:
+        code: { type: string }
+        detail: { type: string }
+        productIds:
+          type: array
+          items: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code, detail, correlationId, timestamp]
+      description: Same shape as common/problem.yaml.
+      properties:
+        type: { type: string, examples: ["urn:b2b-orders:problem:order-not-found"] }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum: [ORDER_NOT_FOUND, INVALID_ORDER_ID, NOT_FOUND, METHOD_NOT_ALLOWED, BAD_REQUEST, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+        detail: { type: string }
+        correlationId: { type: string }
+        timestamp: { type: string, format: date-time }

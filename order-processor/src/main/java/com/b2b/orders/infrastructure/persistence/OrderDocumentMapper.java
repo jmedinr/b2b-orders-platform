@@ -9,6 +9,7 @@ import com.b2b.orders.domain.model.Currency;
 import com.b2b.orders.domain.model.Decision;
 import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.model.Market;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;
 import com.b2b.orders.domain.model.OrderStatus;
@@ -24,7 +25,6 @@ import com.b2b.orders.domain.model.Segment;
 import com.b2b.orders.domain.model.StoredResult;
 import com.b2b.orders.domain.model.TaxCategory;
 import com.b2b.orders.domain.model.TaxRegime;
-import com.b2b.orders.infrastructure.observability.MdcKeys;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Date;
@@ -32,7 +32,6 @@ import java.util.List;
 import java.util.Optional;
 import org.bson.Document;
 import org.bson.types.Decimal128;
-import org.slf4j.MDC;
 
 /**
  * Domain to BSON mapping by hand: money is {@code Decimal128} (RNF-05), dates are BSON dates, and a document is always
@@ -62,7 +61,7 @@ final class OrderDocumentMapper {
                 .append(LAST_TECHNICAL_FAILURE, null)
                 .append(RECEIVED_AT, Date.from(processed.receivedAt()))
                 .append(PROCESSED_AT, Date.from(processed.processedAt()))
-                .append(TRACE, trace())
+                .append(TRACE, trace(processed.trace()))
                 .append(PUBLICATION, publication(processed));
         return document;
     }
@@ -89,7 +88,8 @@ final class OrderDocumentMapper {
                 decision(document, status),
                 instant(document, RECEIVED_AT),
                 instant(document, PROCESSED_AT),
-                Optional.ofNullable(publication.getString(EVENT_ID)));
+                Optional.ofNullable(publication.getString(EVENT_ID)),
+                trace(document));
         return new StoredResult(processed, PublicationState.valueOf(publication.getString(STATUS)));
     }
 
@@ -201,32 +201,24 @@ final class OrderDocumentMapper {
         };
     }
 
-    /** Where the message came from, taken from the logging context the consumer set; absent keys are left out. */
-    private static Document trace() {
-        Document trace = new Document();
-        putText(trace, CORRELATION_ID, MdcKeys.CORRELATION_ID);
-        putText(trace, TOPIC, MdcKeys.TOPIC);
-        putNumber(trace, PARTITION, MdcKeys.PARTITION);
-        putNumber(trace, OFFSET, MdcKeys.OFFSET);
-        return trace;
+    private static Document trace(MessageTrace trace) {
+        return new Document(CORRELATION_ID, trace.correlationId())
+                .append(TOPIC, trace.topic())
+                .append(PARTITION, (long) trace.partition())
+                .append(OFFSET, trace.offset());
     }
 
-    private static void putText(Document trace, String field, String mdcKey) {
-        String value = MDC.get(mdcKey);
-        if (value != null) {
-            trace.append(field, value);
+    private static MessageTrace trace(Document document) {
+        Document trace = document.get(TRACE, Document.class);
+        if (trace == null) {
+            return UNKNOWN_TRACE;
         }
+        return new MessageTrace(trace.get(CORRELATION_ID, UNKNOWN_TEXT), trace.get(TOPIC, UNKNOWN_TEXT),
+                number(trace, PARTITION).intValue(), number(trace, OFFSET).longValue());
     }
 
-    private static void putNumber(Document trace, String field, String mdcKey) {
-        String value = MDC.get(mdcKey);
-        if (value != null) {
-            try {
-                trace.append(field, Long.parseLong(value));
-            } catch (NumberFormatException e) {
-                // A malformed value only loses that trace field; it must never block the result from being saved.
-            }
-        }
+    private static Number number(Document document, String key) {
+        return document.get(key) instanceof Number value ? value : UNKNOWN_POSITION;
     }
 
     private static Document publication(ProcessedOrder processed) {

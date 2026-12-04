@@ -1,6 +1,8 @@
 package com.b2b.orders.infrastructure.kafka;
 
+import com.b2b.orders.application.port.out.ProcessingMetrics;
 import com.b2b.orders.infrastructure.observability.EventLog;
+import com.b2b.orders.infrastructure.observability.LogEvents;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.format.DateTimeFormatter;
@@ -18,54 +20,40 @@ import org.springframework.kafka.core.KafkaTemplate;
  */
 class DeadLetterPublisher {
 
-    static final String HEADER_ORIGINAL_TOPIC = "x-original-topic";
-    static final String HEADER_ORIGINAL_PARTITION = "x-original-partition";
-    static final String HEADER_ORIGINAL_OFFSET = "x-original-offset";
-    static final String HEADER_ORDER_ID = "x-order-id";
-    static final String HEADER_EVENT_ID = "x-event-id";
-    static final String HEADER_CATEGORY = "x-error-category";
-    static final String HEADER_REASON = "x-error-reason";
-    static final String HEADER_ATTEMPTS = "x-attempts";
-    static final String HEADER_FAILED_AT = "x-failed-at";
-    static final String HEADER_COMPONENT = "x-component";
-    static final String HEADER_CORRELATION_ID = "x-correlation-id";
-    static final String COMPONENT = "order-processor";
-    static final int MAX_REASON_LENGTH = 512;
-
     private static final Logger LOG = LoggerFactory.getLogger(DeadLetterPublisher.class);
 
     private final KafkaTemplate<String, byte[]> template;
     private final OrderKafkaProperties properties;
+    private final ProcessingMetrics metrics;
     private final Clock clock;
 
-    DeadLetterPublisher(KafkaTemplate<String, byte[]> template, OrderKafkaProperties properties, Clock clock) {
+    DeadLetterPublisher(KafkaTemplate<String, byte[]> template, OrderKafkaProperties properties, ProcessingMetrics metrics,
+            Clock clock) {
         this.template = template;
         this.properties = properties;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
-    /** What is known about the failed message; ids are only set when they passed the identifier pattern. */
-    record Failure(DltCategory category, String reason, int attempts, Optional<String> orderId,
-            Optional<String> eventId, String correlationId) {}
-
-    void send(ConsumerRecord<byte[], byte[]> original, Failure failure) {
+    void send(ConsumerRecord<byte[], byte[]> original, DeadLetterFailure failure) {
         String key = failure.orderId().orElseGet(() -> original.key() == null
                 ? null : new String(original.key(), StandardCharsets.UTF_8));
         ProducerRecord<String, byte[]> record =
                 new ProducerRecord<>(properties.dltTopic(), null, key, original.value());
-        add(record, HEADER_ORIGINAL_TOPIC, original.topic());
-        add(record, HEADER_ORIGINAL_PARTITION, Integer.toString(original.partition()));
-        add(record, HEADER_ORIGINAL_OFFSET, Long.toString(original.offset()));
-        failure.orderId().ifPresent(id -> add(record, HEADER_ORDER_ID, id));
-        failure.eventId().ifPresent(id -> add(record, HEADER_EVENT_ID, id));
-        add(record, HEADER_CATEGORY, failure.category().name());
-        add(record, HEADER_REASON, truncate(failure.reason()));
-        add(record, HEADER_ATTEMPTS, Integer.toString(failure.attempts()));
-        add(record, HEADER_FAILED_AT, DateTimeFormatter.ISO_INSTANT.format(clock.instant()));
-        add(record, HEADER_COMPONENT, COMPONENT);
-        add(record, HEADER_CORRELATION_ID, failure.correlationId());
+        add(record, DltContract.HEADER_ORIGINAL_TOPIC, original.topic());
+        add(record, DltContract.HEADER_ORIGINAL_PARTITION, Integer.toString(original.partition()));
+        add(record, DltContract.HEADER_ORIGINAL_OFFSET, Long.toString(original.offset()));
+        failure.orderId().ifPresent(id -> add(record, DltContract.HEADER_ORDER_ID, id));
+        failure.eventId().ifPresent(id -> add(record, DltContract.HEADER_EVENT_ID, id));
+        add(record, DltContract.HEADER_CATEGORY, failure.category().name());
+        add(record, DltContract.HEADER_REASON, truncate(failure.reason()));
+        add(record, DltContract.HEADER_ATTEMPTS, Integer.toString(failure.attempts()));
+        add(record, DltContract.HEADER_FAILED_AT, DateTimeFormatter.ISO_INSTANT.format(clock.instant()));
+        add(record, DltContract.HEADER_COMPONENT, DltContract.COMPONENT);
+        add(record, DltContract.HEADER_CORRELATION_ID, failure.correlationId());
         KafkaSend.confirmed(template, record, properties.sendTimeout());
-        EventLog.warn(LOG, "DLT_SENT", "message sent to the DLT category={} attempts={}", failure.category(),
+        metrics.deadLettered(failure.category().name());
+        EventLog.warn(LOG, LogEvents.DLT_SENT, "message sent to the DLT category={} attempts={}", failure.category(),
                 failure.attempts());
     }
 
@@ -74,6 +62,6 @@ class DeadLetterPublisher {
     }
 
     private static String truncate(String reason) {
-        return reason.length() <= MAX_REASON_LENGTH ? reason : reason.substring(0, MAX_REASON_LENGTH);
+        return reason.length() <= DltContract.MAX_REASON_LENGTH ? reason : reason.substring(0, DltContract.MAX_REASON_LENGTH);
     }
 }

@@ -11,50 +11,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-const (
-	problemContentType = "application/problem+json"
-	problemTypePrefix  = "urn:b2b-orders:problem:"
-)
-
-// Code is a stable, machine-readable error code of the shared error standard (contracts/openapi/common/problem.yaml).
-// Consumers branch on it, never on title or detail.
-type Code string
-
-// Error codes emitted by products-api.
-const (
-	CodeInvalidParameter            Code = "INVALID_PARAMETER"
-	CodeProductNotFound             Code = "PRODUCT_NOT_FOUND"
-	CodeProductNotAvailableInMarket Code = "PRODUCT_NOT_AVAILABLE_IN_MARKET"
-	CodeRateLimited                 Code = "RATE_LIMITED"
-	CodeInternalError               Code = "INTERNAL_ERROR"
-	CodeServiceUnavailable          Code = "SERVICE_UNAVAILABLE"
-	// CodeRequestRejected covers any other 4xx Huma may raise (none today on this GET-only API): the original
-	// status is kept, so it can never be mistaken for a 400 or a business 404.
-	CodeRequestRejected Code = "REQUEST_REJECTED"
-)
-
-// problemKind is what never changes between occurrences of a code: its status and title.
-type problemKind struct {
-	status int
-	title  string
-}
-
-var problemKinds = map[Code]problemKind{
-	CodeInvalidParameter:            {http.StatusBadRequest, "Invalid parameter"},
-	CodeProductNotFound:             {http.StatusNotFound, "Product not found"},
-	CodeProductNotAvailableInMarket: {http.StatusNotFound, "Product not available in market"},
-	CodeRateLimited:                 {http.StatusTooManyRequests, "Too many requests"},
-	CodeInternalError:               {http.StatusInternalServerError, "Internal error"},
-	CodeServiceUnavailable:          {http.StatusServiceUnavailable, "Service unavailable"},
-	CodeRequestRejected:             {http.StatusBadRequest, "Request rejected"}, // status replaced per occurrence
-}
-
-// Generic details for server-side errors: the real cause is logged, never sent to the client.
-const (
-	detailInternal    = "An unexpected error occurred"
-	detailUnavailable = "The service is temporarily unavailable"
-)
-
 // Problem is an RFC 9457 problem details body, extended with code, correlationId and timestamp. It is the only
 // error body the service emits, including Huma's own validation errors (see init).
 type Problem struct {
@@ -113,51 +69,44 @@ func (p *Problem) GetHeaders() http.Header { return p.headers }
 func (p *Problem) ContentType(string) string { return problemContentType }
 
 // fromHumaError maps an error raised by Huma itself (validation, content negotiation) to the shared standard.
-// Validation fails with 422 by default; the agreed contract answers 400 INVALID_PARAMETER. Server-side
-// errors never echo their cause.
-func fromHumaError(status int, msg string, errs ...error) huma.StatusError {
+// Validation fails with 422 by default; the agreed contract answers 400 INVALID_PARAMETER. Details are generic
+// and stable: neither Huma's messages (they quote rules, patterns and rejected values) nor causes are echoed.
+func fromHumaError(status int, _ string, errs ...error) huma.StatusError {
 	switch {
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
-		return newProblem(CodeInvalidParameter, validationDetail(msg, errs))
+		return newProblem(CodeInvalidParameter, validationDetail(errs))
 	case status == http.StatusTooManyRequests:
-		return newProblem(CodeRateLimited, msg)
+		return newProblem(CodeRateLimited, detailRateLimited)
 	case status == http.StatusServiceUnavailable:
 		return newProblem(CodeServiceUnavailable, detailUnavailable)
 	case status >= http.StatusInternalServerError:
 		return newProblem(CodeInternalError, detailInternal)
 	default:
-		p := newProblem(CodeRequestRejected, msg)
+		p := newProblem(CodeRequestRejected, detailRejected)
 		p.Status = status
 		p.Title = http.StatusText(status)
 		return p
 	}
 }
 
-// validationDetail lists where each input failed. Rejected values are left out: they are client input and
-// could carry anything.
-func validationDetail(msg string, errs []error) string {
-	parts := make([]string, 0, len(errs))
+// validationDetail names where each input failed ("query.market is invalid"), never why or with which value.
+func validationDetail(errs []error) string {
+	locations := make([]string, 0, len(errs))
 	for _, err := range errs {
-		if err == nil {
-			continue
-		}
 		var d huma.ErrorDetailer
-		if errors.As(err, &d) {
-			detail := d.ErrorDetail()
-			parts = append(parts, detail.Location+": "+detail.Message)
-			continue
+		if errors.As(err, &d) && locationPattern.MatchString(d.ErrorDetail().Location) {
+			locations = append(locations, d.ErrorDetail().Location)
 		}
-		parts = append(parts, err.Error())
 	}
-	if len(parts) == 0 {
-		return msg
+	if len(locations) == 0 {
+		return detailInvalid
 	}
-	return msg + ": " + strings.Join(parts, "; ")
+	return strings.Join(locations, ", ") + " is invalid"
 }
 
 func init() {
-	// Huma builds its own errors (and the error schema of the generated OpenAPI) through this package-level
-	// hook. It is set once, before any API is created, so every error body follows the shared standard.
+	// huma.NewError is a package-level hook with no per-API option: it must be set before any API is created so
+	// Huma's own errors and the error schema of the generated OpenAPI follow the shared standard.
 	huma.NewError = fromHumaError
 }
 
@@ -193,4 +142,45 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p *Problem) {
 	w.Header().Set("Content-Type", problemContentType)
 	w.WriteHeader(p.Status)
 	_ = json.NewEncoder(w).Encode(p) // the status is already sent; nothing useful to do on a write error
+}
+
+// withProblemRouting answers the ServeMux's own "no route" (404) and "wrong method" (405, Allow kept) with the
+// shared problem standard instead of its plain-text bodies. Only requests no pattern matched are intercepted.
+func withProblemRouting(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Handler does not fill in path values, so only the lookup is used here and the mux serves the request.
+		if _, pattern := mux.Handler(r); pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(&unmatchedRouteWriter{ResponseWriter: w, request: r}, r)
+	})
+}
+
+// unmatchedRouteWriter swaps the mux's plain-text 404/405 for a problem; any other status passes through.
+type unmatchedRouteWriter struct {
+	http.ResponseWriter
+	request *http.Request
+	problem bool
+}
+
+func (u *unmatchedRouteWriter) WriteHeader(status int) {
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		u.ResponseWriter.WriteHeader(status)
+		return
+	}
+	u.problem = true
+	h := u.ResponseWriter.Header()
+	h.Del("Content-Length")
+	p := newProblem(CodeRequestRejected, detailRejected)
+	p.Status = status
+	p.Title = http.StatusText(status)
+	writeProblem(u.ResponseWriter, u.request, p)
+}
+
+func (u *unmatchedRouteWriter) Write(b []byte) (int, error) {
+	if u.problem {
+		return len(b), nil
+	}
+	return u.ResponseWriter.Write(b)
 }

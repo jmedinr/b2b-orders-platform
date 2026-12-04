@@ -10,6 +10,7 @@ un propietario y cualquier cambio pasa por PR con aprobación del propietario y 
 | `orders.processing.dlt` | Evento Kafka | `order-processor` | Operación / soporte | [Sección DLT](#ordersprocessingdlt) |
 | Products API | HTTP | `products-api` | `order-processor` | [`openapi/products-api.yaml`](openapi/products-api.yaml) |
 | Clients API | HTTP | `clients-api` | `order-processor` | [`openapi/clients-api.yaml`](openapi/clients-api.yaml) |
+| Order Processor API (`GET /orders/{orderId}`) | HTTP, solo lectura | `order-processor` | Operación y clientes internos | [`openapi/order-processor.yaml`](openapi/order-processor.yaml) |
 | Error HTTP | Estándar transversal | Tech Lead | Todos | [`openapi/common/problem.yaml`](openapi/common/problem.yaml) |
 
 Ejemplos válidos e inválidos en [`examples/`](examples/). Todo ejemplo `*.valid.json`, `*.approved.json` y
@@ -140,8 +141,9 @@ validan en CI; (3) con uso en cero durante el periodo acordado, se retira la ver
 
 ## OpenAPI: generada desde el código
 
-Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes de programar. Desde la Fase 1 las
-**genera cada servicio desde su código** ([ADR-003](../docs/adr/003-openapi-generation-and-drift.md)):
+Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes de programar. Hoy `products-api` y
+`clients-api` **generan su especificación desde el código** ([ADR-003](../docs/adr/003-openapi-generation-and-drift.md));
+`order-processor.yaml` se mantiene a mano y lo valida `OrderProcessorApiContractTest` contra las respuestas reales:
 
 - **Local:** `./run.sh openapi` regenera las especificaciones desde el código. No se editan a mano.
   - `products-api.yaml`: **generada** desde los tipos de Huma (Fase 1). Una prueba del servicio falla si difiere
@@ -168,5 +170,6 @@ Las especificaciones de `openapi/` se escribieron a mano para acordarlas antes d
 4. Proveedores:
    - `products-api` valida sus errores contra `common/problem.yaml`.
    - `clients-api` valida sus respuestas reales contra su especificación generada.
+   - `order-processor` valida sus respuestas reales contra `openapi/order-processor.yaml`.
 5. Consumidor: **pendiente** (trabajo futuro): validar en CI las fixtures de los stubs WireMock contra la especificación
    vigente; hoy los stubs están en `HttpTestData.java` y no se validan automáticamente.

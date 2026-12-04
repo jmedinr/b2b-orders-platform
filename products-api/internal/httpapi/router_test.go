@@ -175,8 +175,25 @@ func TestInvalidParametersAre400(t *testing.T) {
 
 func TestWrongRouteIsNotABusinessAnswer(t *testing.T) {
 	rec := get(t, seededRouter(), "/product/PRD-001?market=MX")
-	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRODUCT_NOT_FOUND") {
-		t.Fatalf("a wrong route must be a plain 404 without a business code, got %d %s", rec.Code, rec.Body.String())
+	body := assertProblem(t, rec, http.StatusNotFound, CodeRequestRejected)
+	if strings.Contains(rec.Body.String(), "PRODUCT_NOT_FOUND") || body["instance"] != "/product/PRD-001" {
+		t.Fatalf("a wrong route must be a generic rejection, not a business answer: %s", rec.Body.String())
+	}
+}
+
+func TestUnknownRouteDoesNotEchoDecodedPath(t *testing.T) {
+	rec := get(t, seededRouter(), "/nope%3Cscript%3E")
+	assertProblem(t, rec, http.StatusNotFound, CodeRequestRejected)
+	if strings.Contains(rec.Body.String(), "<script>") {
+		t.Fatalf("decoded path echoed: %s", rec.Body.String())
+	}
+}
+
+func TestWrongMethodKeepsStatus405AsProblem(t *testing.T) {
+	rec := serve(t, seededRouter(), httptest.NewRequest(http.MethodDelete, "/products/PRD-001?market=MX", nil))
+	assertProblem(t, rec, http.StatusMethodNotAllowed, CodeRequestRejected)
+	if rec.Header().Get("Allow") == "" {
+		t.Fatal("405 must keep the Allow header")
 	}
 }
 
@@ -255,7 +272,70 @@ func TestOpenAPIIsServed(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"operationId":"getProduct"`) {
 		t.Fatal("specification does not describe getProduct")
 	}
-	if docs := get(t, seededRouter(), "/docs"); docs.Code != http.StatusNotFound {
+	if docs := get(t, seededRouter(), "/docs"); docs.Code != http.StatusNotFound || docs.Header().Get("Content-Type") != problemContentType {
 		t.Fatalf("documentation UI must be disabled, got %d", docs.Code)
 	}
+}
+
+func TestRateLimitAnswers429WithRetryAfterUnderBurstAndSparesHealth(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), product.NewService(memory.NewSeeded()), WithRateLimit(3))
+	for range 3 {
+		if rec := get(t, router, productPath); rec.Code != http.StatusOK {
+			t.Fatalf("within the burst: status %d", rec.Code)
+		}
+	}
+	rec := get(t, router, productPath)
+	body := assertProblem(t, rec, http.StatusTooManyRequests, CodeRateLimited)
+	if rec.Header().Get(headerRetryAfter) != "1" {
+		t.Fatalf("Retry-After = %q", rec.Header().Get(headerRetryAfter))
+	}
+	if body["detail"] != detailRateLimited {
+		t.Fatalf("detail = %v", body["detail"])
+	}
+	if rec := get(t, router, HealthPath); rec.Code != http.StatusOK {
+		t.Fatalf("health must not be rate limited, got %d", rec.Code)
+	}
+}
+
+func TestTokenBucketRefillsOverTime(t *testing.T) {
+	now := time.Unix(0, 0)
+	bucket := newTokenBucket(2, func() time.Time { return now })
+	if !bucket.allow() || !bucket.allow() || bucket.allow() {
+		t.Fatal("burst of 2 expected")
+	}
+	now = now.Add(500 * time.Millisecond)
+	if !bucket.allow() || bucket.allow() {
+		t.Fatal("one token should have refilled after 500 ms")
+	}
+}
+
+func TestResponsesCarryNoServerBanner(t *testing.T) {
+	for _, target := range []string{productPath, "/nope", "/products/PRD-001"} {
+		h := get(t, seededRouter(), target).Header()
+		for _, banner := range []string{"Server", "X-Powered-By"} {
+			if h.Get(banner) != "" {
+				t.Errorf("%s: unexpected %s header %q", target, banner, h.Get(banner))
+			}
+		}
+	}
+}
+
+func TestInvalidMarketFromTheDomainIs400(t *testing.T) {
+	router := NewRouter(slog.New(slog.DiscardHandler), stubGetter{err: product.ErrInvalidMarket})
+	body := assertProblem(t, get(t, router, productPath), http.StatusBadRequest, CodeInvalidParameter)
+	if body["detail"] != "Unsupported market" {
+		t.Fatalf("detail = %v", body["detail"])
+	}
+}
+
+func TestAbortHandlerPanicIsNotTurnedIntoAProblem(t *testing.T) {
+	handler := withRecover(slog.New(slog.DiscardHandler), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer func() {
+		if recover() != http.ErrAbortHandler {
+			t.Fatal("http.ErrAbortHandler must propagate")
+		}
+	}()
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, productPath, nil))
 }

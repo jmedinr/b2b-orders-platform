@@ -1,7 +1,7 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ClientsModule } from './clients/clients.module';
-import { AppConfig } from './config';
+import type { AppConfig } from './common/types';
 import { FaultInjectionInterceptor } from './faults/fault-injection.interceptor';
 import { HealthModule } from './health/health.module';
 

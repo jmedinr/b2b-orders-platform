@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ClientNotFoundError } from './client';
+import { ClientNotFoundError } from './client.errors';
 import { ClientsController } from './clients.controller';
 import { ClientsService } from './clients.service';
-import { SEED_CLIENTS } from './in-memory-clients.repository';
+import { SEED_CLIENTS } from './clients.seed';
 
 describe('ClientsController', () => {
   const known = SEED_CLIENTS[0]!;

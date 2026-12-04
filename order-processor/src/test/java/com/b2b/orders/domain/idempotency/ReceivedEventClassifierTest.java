@@ -6,6 +6,7 @@ import com.b2b.orders.domain.model.Currency;
 import com.b2b.orders.domain.model.Decision;
 import com.b2b.orders.domain.model.FailureCategory;
 import com.b2b.orders.domain.model.Market;
+import com.b2b.orders.domain.model.MessageTrace;
 import com.b2b.orders.domain.model.Order;
 import com.b2b.orders.domain.model.OrderLine;
 import com.b2b.orders.domain.model.ProcessedOrder;
@@ -33,7 +34,7 @@ class ReceivedEventClassifierTest {
                 ? new Decision.TechnicalFailure(FailureCategory.EXTERNAL_TRANSIENT_EXHAUSTED, "x")
                 : new Decision.Rejected(new RejectionReason(ReasonCode.CLIENT_NOT_FOUND, "d", List.of()));
         ProcessedOrder processed = new ProcessedOrder(order(eventId, version), Optional.empty(), decision, Instant.EPOCH,
-                Instant.EPOCH, failed ? Optional.empty() : Optional.of("OUT"));
+                Instant.EPOCH, failed ? Optional.empty() : Optional.of("OUT"), new MessageTrace("c", "t", 0, 0));
         return Optional.of(new StoredResult(processed, state));
     }
 

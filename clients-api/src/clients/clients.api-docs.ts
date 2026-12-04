@@ -1,6 +1,5 @@
-import { applyDecorators } from '@nestjs/common';
+import { HttpStatus, applyDecorators } from '@nestjs/common';
 import { ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { HTTP_NOT_FOUND, HTTP_OK } from '../common/http';
 import { ProblemCode } from '../common/problem';
 import {
   ApiCommonProblemResponses,
@@ -8,18 +7,8 @@ import {
   ApiTraceabilityHeaders,
   CORRELATION_ID_RESPONSE_HEADERS,
 } from '../common/problem-api-docs';
+import { CLIENT_EXAMPLE } from './clients.constants';
 import { ClientResponseDto } from './dto/client-response.dto';
-
-// A literal on purpose: the example is documentation, and deriving it from the seed would make the controller
-// depend (transitively) on the data it must not know about (RNF-08).
-const CLIENT_EXAMPLE = {
-  clientId: 'CLI-99821',
-  name: 'Distribuidora Central',
-  status: 'ACTIVE',
-  segment: 'WHOLESALE',
-  taxRegime: 'GENERAL',
-  market: 'MX',
-};
 
 /** OpenAPI of GET /clients/{clientId}: the agreed contract (contracts/openapi/clients-api.yaml). */
 export function ApiGetClient(): MethodDecorator {
@@ -30,14 +19,14 @@ export function ApiGetClient(): MethodDecorator {
     }),
     ApiTraceabilityHeaders(),
     ApiResponse({
-      status: HTTP_OK,
+      status: HttpStatus.OK,
       description: 'Client found.',
       headers: CORRELATION_ID_RESPONSE_HEADERS,
       type: ClientResponseDto,
       example: CLIENT_EXAMPLE,
     }),
     ApiProblemResponse(
-      HTTP_NOT_FOUND,
+      HttpStatus.NOT_FOUND,
       `Business not-found, \`code\` = ${ProblemCode.ClientNotFound}. A 404 without this code is NOT a business answer.`,
       {
         example: {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
@@ -54,5 +55,18 @@ class HealthEndpointTest {
                 .singleElement().asString().doesNotContain("{");
         assertThat(body).doesNotContain("ORD-").doesNotContain("CLI-").doesNotContain("orderId")
                 .doesNotContain("clientId");
+    }
+
+    @Test
+    void everyResponseCarriesTheSecurityHeadersAndNoServerBanner() {
+        for (String path : new String[] {"/health", "/prometheus"}) {
+            HttpHeaders headers = http.getForEntity(path, String.class).getHeaders();
+
+            assertThat(headers.getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+            assertThat(headers.getFirst("Cache-Control")).isEqualTo("no-store");
+            assertThat(headers.getFirst("Content-Security-Policy")).isEqualTo("default-src 'none'; frame-ancestors 'none'");
+            assertThat(headers.getFirst("Referrer-Policy")).isEqualTo("no-referrer");
+            assertThat(headers.containsKey("Server")).isFalse();
+        }
     }
 }

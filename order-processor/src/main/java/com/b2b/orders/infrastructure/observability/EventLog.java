@@ -13,6 +13,10 @@ public final class EventLog {
         log.atInfo().addKeyValue(EVENT, event).log(message, args);
     }
 
+    public static void error(Logger log, String event, Throwable cause, String message, Object... args) {
+        log.atError().addKeyValue(EVENT, event).setCause(cause).log(message, args);
+    }
+
     public static void warn(Logger log, String event, String message, Object... args) {
         log.atWarn().addKeyValue(EVENT, event).log(message, args);
     }

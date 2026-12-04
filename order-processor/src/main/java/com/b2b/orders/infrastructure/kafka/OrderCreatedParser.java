@@ -23,16 +23,13 @@ import java.util.Optional;
  */
 final class OrderCreatedParser {
 
-    private static final int MAX_NESTING = 20;
-    private static final int MAX_NUMBER_LENGTH = 30;
-    private static final int MAX_STRING_LENGTH = 1_000;
 
     private static final JsonMapper MAPPER = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
                     .streamReadConstraints(StreamReadConstraints.builder()
-                            .maxNestingDepth(MAX_NESTING)
-                            .maxNumberLength(MAX_NUMBER_LENGTH)
-                            .maxStringLength(MAX_STRING_LENGTH)
+                            .maxNestingDepth(KafkaConstants.MAX_JSON_NESTING)
+                            .maxNumberLength(KafkaConstants.MAX_JSON_NUMBER_LENGTH)
+                            .maxStringLength(KafkaConstants.MAX_JSON_STRING_LENGTH)
                             .build())
                     .build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)

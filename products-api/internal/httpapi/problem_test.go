@@ -57,6 +57,25 @@ func TestFromHumaError(t *testing.T) {
 	}
 }
 
+func TestValidationDetailsAreGenericAndNeverQuoteInput(t *testing.T) {
+	targets := []string{
+		"/products/PRD-001?market=ZZ-secret-value",
+		"/products/PRD-001",
+		"/products/PRD.<script>?market=MX",
+	}
+	for _, target := range targets {
+		detail, _ := decode(t, get(t, seededRouter(), target))["detail"].(string)
+		for _, leak := range []string{"expected", "one of", "pattern", "^[", "secret", "script", "MX,CO,PE"} {
+			if strings.Contains(detail, leak) {
+				t.Errorf("%s: detail %q leaks %q", target, detail, leak)
+			}
+		}
+		if !strings.HasSuffix(detail, " is invalid") {
+			t.Errorf("%s: detail %q is not the generic per-field message", target, detail)
+		}
+	}
+}
+
 func TestInstanceIsNeverDecodedClientInput(t *testing.T) {
 	rec := get(t, seededRouter(), "/products/%3Cscript%3E%0Aevil?market=MX")
 	body := decode(t, rec)

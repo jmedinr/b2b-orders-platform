@@ -76,6 +76,7 @@ abstract class AbstractE2EIT {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("order-processor.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("order-processor.cache.products.ttl", () -> "0s"); // every scenario must reach the stubbed API
         registry.add("order-processor.mongodb.uri", () -> MONGO.getConnectionString() + "/?directConnection=true");
         registry.add("order-processor.mongodb.database", () -> DB);
         registry.add("order-processor.http.clients-base-url", apis::baseUrl);

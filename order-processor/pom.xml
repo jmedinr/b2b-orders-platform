@@ -13,7 +13,7 @@
 
   <groupId>com.b2b.orders</groupId>
   <artifactId>order-processor</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <name>order-processor</name>
   <description>Order processing worker: eligibility, pricing, idempotent persistence and publication</description>
 
@@ -80,6 +80,12 @@
     </dependency>
 
     <dependency>
+      <!-- In-process TTL cache of product lookups, confined to CaffeineProductCache (swappable behind ProductCache). Managed by Boot. -->
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
+    </dependency>
+
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
@@ -107,6 +113,13 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <!-- Contract test of orders.processed.v1 against the JSON Schema in contracts/. Pinned exactly; test scope only. -->
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <version>1.5.6</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>com.tngtech.archunit</groupId>
       <artifactId>archunit-junit5</artifactId>
       <version>1.4.1</version>
@@ -119,6 +132,48 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <!-- Build-only coverage gate. Unit tests and ITs write the same exec file; the report and the rule read it after
+             failsafe, so adapters that only ITs exercise (Kafka, MongoDB) count. Exclusions are listed with their reason. -->
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>0.8.13</version>
+        <configuration>
+          <excludes>
+            <!-- Process entry point: SpringApplication.run only. -->
+            <exclude>com/b2b/orders/OrderProcessorApplication.class</exclude>
+            <!-- Bean wiring, no decisions: exercised by every Spring context test. -->
+            <exclude>com/b2b/orders/infrastructure/config/**</exclude>
+          </excludes>
+        </configuration>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>verify</phase>
+            <goals><goal>report</goal></goals>
+          </execution>
+          <execution>
+            <id>check</id>
+            <phase>verify</phase>
+            <goals><goal>check</goal></goals>
+            <configuration>
+              <rules>
+                <rule>
+                  <element>BUNDLE</element>
+                  <limits>
+                    <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                    <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <!-- *IT classes need Docker (Testcontainers); *Test classes do not. Both run in `verify`. -->
