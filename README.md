@@ -179,7 +179,8 @@ $P exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:
 ```
 
 Para un pedido concreto, añade `| grep ORD-MX-000147` al consumidor. El consumidor de consola usa un grupo propio y
-temporal: no mueve los offsets de `order-processor`.
+temporal: no mueve los offsets de `order-processor`. Al agotar `--timeout-ms` imprime `TimeoutException` y el total de
+mensajes leídos: es el final normal, no un error.
 
 **MongoDB** (base `orders`, colección `orders`; el modelo está en el
 [Anexo A](docs/architecture-proposal.md#anexo-a--modelo-persistido-colección-orders))
