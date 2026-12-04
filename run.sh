@@ -160,13 +160,20 @@ qa_run() {
   project="$(project_of "$env")"
   faults="$(fault_injection_of "$project" "$env")"
   report="${E2E_REPORT_DIR:-$(host_dir .)/e2e/playwright-report}"
-  mkdir -p "$report"
-  chmod 0775 "$report"   # not world-writable; the container runs with the host uid/gid (--user) below
+  # Fresh report dir on every run, created by the host user: leftovers from earlier runs (possibly written by another
+  # uid) cannot collide, and the container, running as this same uid/gid (--user below), can write it without 0777.
+  rm -rf "$report" || true
+  [ ! -e "$report" ] || die "cannot remove the previous report directory '$report'; delete it manually (it may belong to another user) and retry"
+  mkdir -p "$report" || die "cannot create the report directory '$report'"
+  chmod 0775 "$report"
   echo "== ${label} against ${project} (fault injection: ${faults:-false})"
   export E2E_REPORT_DIR="$report"
   docker compose -p "$project" -f docker-compose.yml --profile qa build qa-e2e
   # --no-deps: the target stack is never touched by a test run. --user: the report is written as the host user.
-  FAULT_INJECTION_EXPECTED="${faults:-false}" docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps --user "$(id -u):$(id -g)" qa-e2e "$@"
+  # The exit code is the test run's own (docker compose run propagates the container's status).
+  local rc=0
+  FAULT_INJECTION_EXPECTED="${faults:-false}" docker compose -p "$project" -f docker-compose.yml --profile qa run --rm --no-deps --user "$(id -u):$(id -g)" qa-e2e "$@" || rc=$?
+  return "$rc"
 }
 
 cmd_e2e() {
