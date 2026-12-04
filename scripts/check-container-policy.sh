@@ -8,14 +8,16 @@ set -eu
 model="$(docker compose -f docker-compose.yml --profile qa config --format json)"
 deployment_model="$(COMPOSE_PROFILES='' docker compose -f docker-compose.yml config --format json)"
 
-check() {   # check <description> <jq filter that returns the offending services, one per line>
-  offenders="$(printf '%s' "$model" | jq -r "$2")"
+check_model() {   # check_model <model json> <description> <jq filter that returns the offending services, one per line>
+  offenders="$(printf '%s' "$1" | jq -r "$3")"
   if [ -n "$offenders" ]; then
-    echo "FAIL  $1: $(echo "$offenders" | tr '\n' ' ')"
+    echo "FAIL  $2: $(echo "$offenders" | tr '\n' ' ')"
     return 1
   fi
-  echo "OK    $1"
+  echo "OK    $2"
 }
+
+check() { check_model "$model" "$@"; }   # the application stack (docker-compose.yml, with the "qa" profile)
 
 status=0
 check "every service drops all capabilities" \
@@ -54,5 +56,21 @@ fi
 check "our own images are never pulled from a registry (pull_policy never)" \
   '.services | to_entries[] | select(.key | IN("products-api","clients-api","order-processor","kafka-init","qa-e2e"))
    | select(.value.pull_policy != "never") | .key' || status=1
+
+# Local QA tools (docker-compose.tools.yml): never deployed, but they run beside an environment, so same hardening.
+# They join the data network only through the Kafka UI (read-only), which is the single exception (RS-10, RS-26).
+tools_model="$(TOOLS_ENV=dev docker compose -f docker-compose.tools.yml config --format json)"
+tcheck() { check_model "$tools_model" "tools: $1" "$2"; }
+tcheck "every service drops all capabilities"   '.services | to_entries[] | select((.value.cap_drop // []) | index("ALL") | not) | .key' || status=1
+tcheck "every service sets no-new-privileges"   '.services | to_entries[] | select((.value.security_opt // []) | index("no-new-privileges:true") | not) | .key' || status=1
+tcheck "every service limits processes"   '.services | to_entries[] | select((.value.pids_limit // .value.deploy.resources.limits.pids // null) == null) | .key' || status=1
+tcheck "every service limits memory"   '.services | to_entries[] | select(.value.deploy.resources.limits.memory == null) | .key' || status=1
+tcheck "every service has a read-only filesystem"   '.services | to_entries[] | select(.value.read_only != true) | .key' || status=1
+tcheck "no privileged, host network, host PID or added capabilities"   '.services | to_entries[] | select(.value.privileged == true or .value.network_mode == "host" or .value.pid == "host" or ((.value.cap_add // []) | length > 0)) | .key' || status=1
+tcheck "no Docker socket mounted"   '.services | to_entries[] | select([.value.volumes[]? | .source // ""] | any(test("docker.sock"))) | .key' || status=1
+tcheck "published ports bind to 127.0.0.1 only"   '.services | to_entries[] | select([.value.ports[]? | .host_ip // ""] | any(. != "127.0.0.1")) | .key' || status=1
+tcheck "only kafka-ui joins the data network"   '.services | to_entries[] | select((.value.networks // {}) | has("data")) | select(.key != "kafka-ui") | .key' || status=1
+tcheck "kafka-ui is read-only with dynamic configuration off"   '.services | to_entries[] | select(.key == "kafka-ui")
+   | select(.value.environment.KAFKA_CLUSTERS_0_READONLY != "true" or .value.environment.DYNAMIC_CONFIG_ENABLED != "false") | .key' || status=1
 
 exit "$status"
