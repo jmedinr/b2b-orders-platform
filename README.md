@@ -144,6 +144,69 @@ forma parte del despliegue ni del smoke test.
 4. Si el pedido nunca llegó a `orders.created.v1`, revisa el productor y el lag del grupo `order-processor`. El
    significado de cada transición está en el [Anexo B](docs/architecture-proposal.md#anexo-b--observabilidad).
 
+### Consultar los datos en Kafka y MongoDB
+
+La consulta directa de Kafka y MongoDB es para **staging** (y desarrollo, con `b2b-orders-dev`). En production no se
+accede a los datos así: el pedido se consulta con `GET /orders/{orderId}`, las métricas y los logs. Staging no publica
+los puertos de Kafka ni de MongoDB, así que se usa `docker compose exec` sobre su proyecto. En Git Bash, exporta antes
+`MSYS_NO_PATHCONV=1`. Todos los comandos son de solo lectura.
+
+```sh
+export MSYS_NO_PATHCONV=1
+P="docker compose -p b2b-orders-staging"
+```
+
+**Kafka**
+
+```sh
+# Tópicos, particiones y configuración
+$P exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic 'orders\..*'
+
+# Último offset de cada partición (cuántos mensajes hay)
+$P exec kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:9092 --topic orders.processed.v1
+
+# Lag del consumidor: LAG > 0 son pedidos aún sin procesar
+$P exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --group order-processor
+
+# Leer un tópico desde el principio, con clave (orderId) y cabeceras; termina tras 5 s sin mensajes
+$P exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic orders.processed.v1 --from-beginning --timeout-ms 5000 \
+  --property print.key=true --property print.headers=true
+
+# Lo mismo para la DLT; las cabeceras x-error-category y x-error-reason explican el fallo
+$P exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
+  --topic orders.processing.dlt --from-beginning --timeout-ms 5000 --property print.headers=true
+```
+
+Para un pedido concreto, añade `| grep ORD-MX-000147` al consumidor. El consumidor de consola usa un grupo propio y
+temporal: no mueve los offsets de `order-processor`.
+
+**MongoDB** (base `orders`, colección `orders`; el modelo está en el
+[Anexo A](docs/architecture-proposal.md#anexo-a--modelo-persistido-colección-orders))
+
+```sh
+# Pedidos por estado de negocio y de publicación
+$P exec mongodb mongosh --quiet orders --eval \
+  'db.orders.aggregate([{$group: {_id: {status: "$status", publication: "$publication.status"}, n: {$sum: 1}}}]).toArray()'
+
+# Un pedido completo (líneas, totales, motivo, trazabilidad y publicación)
+$P exec mongodb mongosh --quiet orders --eval 'db.orders.findOne({_id: "ORD-MX-000147"})'
+
+# Últimos 5 pedidos procesados, resumidos
+$P exec mongodb mongosh --quiet orders --eval \
+  'db.orders.find({}, {status: 1, eventVersion: 1, "totals.grandTotal": 1, "reason.code": 1, "publication.status": 1}).sort({processedAt: -1}).limit(5).toArray()'
+
+# Resultados persistidos pero no publicados (lo que mide orders_publication_pending)
+$P exec mongodb mongosh --quiet orders --eval 'db.orders.find({"publication.status": "PENDING"}, {processedAt: 1}).toArray()'
+
+# Fallos técnicos y fallos de versiones nuevas que no reemplazaron el resultado vigente
+$P exec mongodb mongosh --quiet orders --eval \
+  'db.orders.find({$or: [{status: "TECHNICAL_FAILURE"}, {lastTechnicalFailure: {$ne: null}}]}, {status: 1, reason: 1, lastTechnicalFailure: 1}).toArray()'
+```
+
+Los importes son `Decimal128`: `mongosh` los muestra como `Decimal128('2100.11')`. Desde el host, solo en desarrollo,
+también puedes conectar un cliente gráfico a `mongodb://127.0.0.1:27017/?directConnection=true`.
+
 ## Configuración
 
 Los valores por defecto están en `docker-compose.yml` y en `order-processor/src/main/resources/application.yml`. Para
