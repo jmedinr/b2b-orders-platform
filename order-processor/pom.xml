@@ -138,7 +138,7 @@
              failsafe, so adapters that only ITs exercise (Kafka, MongoDB) count. Exclusions are listed with their reason. -->
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
-        <version>0.8.13</version>
+        <version>0.8.16</version>
         <configuration>
           <excludes>
             <!-- Process entry point: SpringApplication.run only. -->
