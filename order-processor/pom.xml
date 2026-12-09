@@ -116,7 +116,7 @@
       <!-- Contract test of orders.processed.v1 against the JSON Schema in contracts/. Pinned exactly; test scope only. -->
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
-      <version>1.5.6</version>
+      <version>3.0.9</version>
       <scope>test</scope>
     </dependency>
     <dependency>
