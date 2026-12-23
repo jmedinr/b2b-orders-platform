@@ -56,7 +56,7 @@ services:
 
   prometheus:
     <<: *hardening
-    image: prom/prometheus:v3.16.0   # published 2026-11-05
+    image: prom/prometheus:v3.17.0   # published 2026-11-05
     networks: [apps, default]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
