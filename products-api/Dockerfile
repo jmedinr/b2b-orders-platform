@@ -1,6 +1,6 @@
 
 # ---- build ----
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 
 # Dependencies first: this layer is cached while go.mod/go.sum do not change (go.sum appears with the first dependency).
